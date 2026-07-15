@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include "DrawColorGuard.h"
 
 // 5px width, 6px total height, 2 frames of 5x3 each
 const unsigned char epd_bitmap_New_Piskel_Birds[] PROGMEM = {
@@ -175,9 +176,7 @@ void BirdManager::draw()
     if (!u8g2 || !_birdBitmap)
         return;
 
-    uint8_t originalDrawColor = u8g2->getDrawColor();
-
-    u8g2->setDrawColor(1);
+    DrawColorGuard colorGuard(*u8g2, 1); // Set to white, restore on exit
     u8g2->setBitmapMode(0);
 
     std::for_each(std::begin(_birds), std::end(_birds), [&](const Bird &bird)
@@ -188,20 +187,18 @@ void BirdManager::draw()
             } else {
                 int drawX_actual = static_cast<int>(round(bird.x));
                 int drawY_actual = static_cast<int>(round(bird.currentY));
-                
+
                 const unsigned char* currentFramePtr = _birdBitmap + (bird.currentFrame * BIRD_BYTES_PER_FRAME);
-                
+
                 _renderer.getU8G2()->drawXBMP(
-                    _renderer.getXOffset() + drawX_actual, 
-                    _renderer.getYOffset() + drawY_actual, 
-                    BIRD_SPRITE_WIDTH, 
-                    BIRD_SPRITE_HEIGHT, 
+                    _renderer.getXOffset() + drawX_actual,
+                    _renderer.getYOffset() + drawY_actual,
+                    BIRD_SPRITE_WIDTH,
+                    BIRD_SPRITE_HEIGHT,
                     currentFramePtr
                 );
             }
         } });
-
-    u8g2->setDrawColor(originalDrawColor);
 }
 
 void BirdManager::drawScaledBird(const Bird& bird, float scale) {

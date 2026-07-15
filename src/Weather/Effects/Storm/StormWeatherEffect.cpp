@@ -6,6 +6,7 @@
 #include "../../../System/GameContext.h" // Ensure GameContext is known for _context usage
 #include "../../../DebugUtils.h"
 #include "SerialForwarder.h"
+#include "DrawColorGuard.h"
 
 
 StormWeatherEffect::StormWeatherEffect(GameContext &context) // Takes GameContext
@@ -366,7 +367,7 @@ void StormWeatherEffect::drawForeground()
         }
     }
 
-    uint8_t originalColor = u8g2->getDrawColor();
+    DrawColorGuard colorGuard(*u8g2); // Save current color, restore on exit
 
     u8g2->setDrawColor(2);
     drawRain();
@@ -383,8 +384,6 @@ void StormWeatherEffect::drawForeground()
         u8g2->setDrawColor(2);
         u8g2->drawBox(renderer.getXOffset(), renderer.getYOffset(), renderer.getWidth(), renderer.getHeight());
     }
-
-    u8g2->setDrawColor(originalColor);
 }
 
 WeatherType StormWeatherEffect::getType() const

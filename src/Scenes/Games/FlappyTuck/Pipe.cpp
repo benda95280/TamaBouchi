@@ -2,6 +2,7 @@
 #include "Renderer.h" // Make sure Renderer is included if its methods are used directly here
 #include <cmath>      // For std::abs, round
 #include "FlappyTuckGraphics.h" // For hazard graphics
+#include "DrawColorGuard.h"
 
 // Constructor - Initialize inherited 'x' and pipe-specific members
 Pipe::Pipe(int initialX, int screenHeight, int initialGapY, int initialWidth, int initialGapHeight)
@@ -89,11 +90,9 @@ void Pipe::draw(Renderer& renderer) {
     renderer.drawFilledRectangle(x, gapY + gapHeight, width, screenHeight - (gapY + gapHeight));
 
     if (_isFragile) {
-        uint8_t originalColor = u8g2->getDrawColor();
-        u8g2->setDrawColor(2); 
-        if (gapY > 2) renderer.drawRectangle(x + 1, 1, width - 2, gapY - 2); 
-        if (screenHeight - (gapY + gapHeight) > 2) renderer.drawRectangle(x + 1, gapY + gapHeight + 1, width - 2, screenHeight - (gapY + gapHeight) - 2); 
-        u8g2->setDrawColor(originalColor);
+        DrawColorGuard colorGuard(*u8g2, 2); // Set to XOR, restore on exit
+        if (gapY > 2) renderer.drawRectangle(x + 1, 1, width - 2, gapY - 2);
+        if (screenHeight - (gapY + gapHeight) > 2) renderer.drawRectangle(x + 1, gapY + gapHeight + 1, width - 2, screenHeight - (gapY + gapHeight) - 2);
     }
 
     GraphicAssetData hazardAsset = FlappyTuckGraphics::getPipeHazardAsset();

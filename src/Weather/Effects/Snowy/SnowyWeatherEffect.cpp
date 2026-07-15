@@ -1,12 +1,13 @@
 #include "SnowyWeatherEffect.h"
 #include <U8g2lib.h>
-#include <algorithm> 
-#include <cmath>     
+#include <algorithm>
+#include <cmath>
 #include "../../../System/GameContext.h"
-#include "../../WeatherManager.h" 
+#include "../../WeatherManager.h"
 #include "SerialForwarder.h"
 #include "Renderer.h"
 #include <iterator>
+#include "DrawColorGuard.h"
 
 extern WeatherManager* weatherManager_ptr; 
 
@@ -124,8 +125,7 @@ void SnowyWeatherEffect::drawSnow() {
     uint8_t flakes_to_draw = (MAX_SNOW_FLAKES * current_density) / 100;
     flakes_to_draw = std::min((int)MAX_SNOW_FLAKES, (int)flakes_to_draw);
 
-    uint8_t originalColor = u8g2->getDrawColor();
-    u8g2->setDrawColor(1); 
+    DrawColorGuard colorGuard(*u8g2, 1); // Set to white, restore on exit
 
     for (int i = 0; i < flakes_to_draw; ++i) {
         const SnowFlake& flake = _snowFlakes[i];
@@ -134,7 +134,7 @@ void SnowyWeatherEffect::drawSnow() {
 
         if (x_local >= 0 && x_local < renderer.getWidth() &&
             y_local >= 0 && y_local < renderer.getHeight()) {
-            
+
             char str[2] = {flake.displayChar, '\0'};
             const uint8_t* fontToUse = _snowFont;
 
@@ -150,7 +150,7 @@ void SnowyWeatherEffect::drawSnow() {
                     str[0] = '.';
                 }
             }
-            
+
             u8g2->setFont(fontToUse);
             // Draw directly with u8g2, applying the renderer's offsets manually
             u8g2->drawStr(renderer.getXOffset() + x_local, renderer.getYOffset() + y_local, str);
@@ -160,7 +160,6 @@ void SnowyWeatherEffect::drawSnow() {
     if (_context.defaultFont) {
          u8g2->setFont(_context.defaultFont);
     }
-    u8g2->setDrawColor(originalColor);
 }
 
 WeatherType SnowyWeatherEffect::getType() const {

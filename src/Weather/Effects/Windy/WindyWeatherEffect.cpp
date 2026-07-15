@@ -6,6 +6,7 @@
 #include "../../../DebugUtils.h"
 #include "SerialForwarder.h"
 #include "Renderer.h"
+#include "DrawColorGuard.h"
 
 WindyWeatherEffect::WindyWeatherEffect(GameContext& context)
     : WeatherEffectBase(context) {
@@ -171,10 +172,8 @@ void WindyWeatherEffect::drawForeground() {
 
     if (!_context.display) return;
     U8G2* u8g2 = _context.display;
-    uint8_t originalColor = u8g2->getDrawColor();
-    u8g2->setDrawColor(2); // XOR
+    DrawColorGuard colorGuard(*u8g2, 2); // Set to XOR, restore on exit
     drawWindLines();
-    u8g2->setDrawColor(originalColor);
 }
 
 WeatherType WindyWeatherEffect::getType() const {

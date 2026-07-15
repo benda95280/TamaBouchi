@@ -18,6 +18,7 @@
 #include "FastNoiseLite.h"
 #include <cmath>
 #include "../../DialogBox/DialogBox.h"
+#include "DrawColorGuard.h"
 #include "../../Helper/PathGenerator.h"
 #include "IdleAnimationController.h" 
 #include "../../DebugUtils.h"
@@ -518,10 +519,10 @@ void MainScene::draw(Renderer& renderer)
         drawSicknessOverlay(renderer);
     }
     
-    uint8_t originalColor = u8g2->getDrawColor();
-    u8g2->setDrawColor(2); 
-    _gameContext->weatherManager->drawForeground(canDrawWeather);
-    u8g2->setDrawColor(originalColor);
+    {
+        DrawColorGuard colorGuard(*u8g2, 2); // Set to XOR for weather, restore on exit
+        _gameContext->weatherManager->drawForeground(canDrawWeather);
+    }
 
     if (_iconMenuManager)
     {

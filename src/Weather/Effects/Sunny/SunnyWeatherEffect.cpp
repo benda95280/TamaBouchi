@@ -1,11 +1,12 @@
 #include "SunnyWeatherEffect.h"
-#include "SerialForwarder.h" 
-#include "Renderer.h" 
+#include "SerialForwarder.h"
+#include "Renderer.h"
 #include <U8g2lib.h>
-#include <cmath>     
-#include <algorithm> 
+#include <cmath>
+#include <algorithm>
 #include "../../../System/GameContext.h"
 #include "../../../DebugUtils.h"
+#include "DrawColorGuard.h"
 
 // Constructor now takes GameContext
 SunnyWeatherEffect::SunnyWeatherEffect(GameContext& context)
@@ -72,9 +73,8 @@ void SunnyWeatherEffect::drawBackground() {
     int sunDrawX = static_cast<int>(round(_sunCenterX));
     int sunDrawY = static_cast<int>(round(_sunCenterY));
 
-    uint8_t originalDrawColor = u8g2->getDrawColor();
-    u8g2->setDrawColor(1);
-    
+    DrawColorGuard colorGuard(*u8g2, 1); // Set to white, restore on exit
+
     // Draw the sun disc - U8G2 handles clipping for this perfectly.
     renderer.drawFilledCircle(sunDrawX, sunDrawY, SUN_INNER_RADIUS);
 
@@ -148,7 +148,6 @@ void SunnyWeatherEffect::drawBackground() {
             renderer.drawLine(x1, y1, x2, y2);
         }
     }
-    u8g2->setDrawColor(originalDrawColor);
 }
 
 void SunnyWeatherEffect::drawForeground() { }

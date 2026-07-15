@@ -1,15 +1,16 @@
 #include "SleepingScene.h"
-#include "SceneManager.h" 
+#include "SceneManager.h"
 #include "InputManager.h"
 #include "Renderer.h"
 #include "GameStats.h"
 #include "Localization.h"
 #include <U8g2lib.h>
 #include "SerialForwarder.h"
-#include <cmath> 
+#include <cmath>
 #include "../../DebugUtils.h"
-#include "GEM_u8g2.h" 
-#include "../../System/GameContext.h" 
+#include "GEM_u8g2.h"
+#include "../../System/GameContext.h"
+#include "DrawColorGuard.h" 
 
 SleepingScene::SleepingScene() :
     _currentPhase(Phase::SLEEPING),
@@ -248,12 +249,11 @@ void SleepingScene::drawSleepIndicator(Renderer& renderer) {
     const char* zChar2 = _sleepIndicatorState ? "Z" : "z";
     int zX1 = _targetEggX - 6; int zY1 = _targetEggY + 3;
     int zX2 = _targetEggX + baseAsset.width - 2; int zY2 = _targetEggY + 6;
-    uint8_t originalDrawColor = u8g2->getDrawColor(); 
-    u8g2->setFont(u8g2_font_5x7_tf); u8g2->setDrawColor(1); 
+    DrawColorGuard colorGuard(*u8g2, 1); // Set to white, restore on exit
+    u8g2->setFont(u8g2_font_5x7_tf);
     u8g2->drawStr(renderer.getXOffset() + zX1, renderer.getYOffset() + zY1, zChar1);
     u8g2->drawStr(renderer.getXOffset() + zX2, renderer.getYOffset() + zY2, zChar2);
     if (_particleSystem) { _particleSystem->draw(); }
-    u8g2->setDrawColor(originalDrawColor); 
 }
 
 void SleepingScene::drawFatigueBar(Renderer& renderer) {
@@ -269,22 +269,21 @@ void SleepingScene::drawFatigueBar(Renderer& renderer) {
 
     int fillW = map(static_cast<long>(_currentFatigueBarDisplayValue), 0, 100, 0, FATIGUE_BAR_WIDTH - 2);
     fillW = std::max(0, std::min(FATIGUE_BAR_WIDTH - 2, fillW));
-    uint8_t originalDrawColor = u8g2->getDrawColor();
-    
-    u8g2->setDrawColor(1); 
+    DrawColorGuard colorGuard(*u8g2, 1); // Set to white, restore on exit
+
     u8g2->drawRFrame(barX, barY, FATIGUE_BAR_WIDTH, FATIGUE_BAR_HEIGHT, FATIGUE_BAR_CORNER_RADIUS);
-    
+
     if (fillW > 0) {
         u8g2->drawRBox(barX + 1, barY + 1, fillW, FATIGUE_BAR_HEIGHT - 2, FATIGUE_BAR_CORNER_RADIUS > 0 ? FATIGUE_BAR_CORNER_RADIUS -1 : 0);
     }
-    
+
     if (fillW > 0) {
         u8g2->setClipWindow(barX + 1, barY + 1, barX + 1 + fillW, barY + 1 + FATIGUE_BAR_HEIGHT - 2);
-        u8g2->setDrawColor(0); 
-        
+        u8g2->setDrawColor(0);
+
         const int barInnerH = FATIGUE_BAR_HEIGHT - 2;
         const int patternCycle = FATIGUE_BAR_PATTERN_STRIPE_WIDTH + FATIGUE_BAR_PATTERN_SPACING;
-        
+
         for (int x_base = -barInnerH - patternCycle; x_base < fillW; x_base += patternCycle) {
             for (int i = 0; i < FATIGUE_BAR_PATTERN_STRIPE_WIDTH; ++i) {
                 int line_x_start = x_base + _fatigueBarPatternOffset + i;
@@ -295,11 +294,9 @@ void SleepingScene::drawFatigueBar(Renderer& renderer) {
                 u8g2->drawLine(line_x1, line_y1, line_x2, line_y2);
             }
         }
-        
-        u8g2->setMaxClipWindow(); 
+
+        u8g2->setMaxClipWindow();
     }
-    
-    u8g2->setDrawColor(originalDrawColor); 
 }
 
 void SleepingScene::onWakeUpAttemptPress() {

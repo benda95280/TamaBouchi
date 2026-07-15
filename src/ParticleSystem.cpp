@@ -3,6 +3,7 @@
 #include "DebugUtils.h"
 #include <algorithm> // For std::for_each, std::find_if
 #include <iterator> // For std::begin, std::end
+#include "DrawColorGuard.h"
 
 
 ParticleSystem::ParticleSystem(Renderer& renderer, const uint8_t* defaultFont)
@@ -92,8 +93,8 @@ void ParticleSystem::draw() {
     U8G2* u8g2 = _renderer.getU8G2();
     if (!u8g2) return;
 
-    uint8_t originalDrawColor = u8g2->getDrawColor();
-    const uint8_t* fontBeforeParticleDraw = _defaultFont; 
+    DrawColorGuard colorGuard(*u8g2); // Save current color, restore on exit
+    const uint8_t* fontBeforeParticleDraw = _defaultFont;
 
     std::for_each(std::begin(_particlePool), std::end(_particlePool), [&](const Particle& p) {
         if (!p.active) return;
@@ -118,7 +119,7 @@ void ParticleSystem::draw() {
 
             case ParticleVisualType::STATIC_BITMAP:
                 if (p.assetData && p.assetData->bitmap) {
-                    u8g2->setBitmapMode(0); 
+                    u8g2->setBitmapMode(0);
                     u8g2->drawXBMP(drawX, drawY, p.assetData->width, p.assetData->height, p.assetData->bitmap);
                 }
                 break;
@@ -126,7 +127,7 @@ void ParticleSystem::draw() {
             case ParticleVisualType::ANIMATED_SPRITESHEET:
                 if (p.assetData && p.assetData->bitmap && p.currentFrame < p.assetData->frameCount) {
                     const uint8_t* framePtr = p.assetData->bitmap + (p.currentFrame * p.assetData->bytesPerFrame);
-                    u8g2->setBitmapMode(0); 
+                    u8g2->setBitmapMode(0);
                     u8g2->drawXBMP(drawX, drawY, p.assetData->width, p.assetData->height, framePtr);
                 }
                 break;
@@ -136,5 +137,4 @@ void ParticleSystem::draw() {
     if (_defaultFont) {
          u8g2->setFont(_defaultFont);
     }
-    u8g2->setDrawColor(originalDrawColor);
 }

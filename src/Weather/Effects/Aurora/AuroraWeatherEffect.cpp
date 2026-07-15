@@ -5,6 +5,7 @@
 #include "../../../System/GameContext.h"
 #include "../../../DebugUtils.h"
 #include "Renderer.h"
+#include "DrawColorGuard.h"
 
 AuroraWeatherEffect::AuroraWeatherEffect(GameContext& context)
     : WeatherEffectBase(context) {
@@ -59,8 +60,7 @@ void AuroraWeatherEffect::drawBackground() {
     U8G2* u8g2 = _context.display;
     Renderer& renderer = *_context.renderer;
 
-    uint8_t originalColor = u8g2->getDrawColor();
-    u8g2->setDrawColor(2); // Use XOR for transparency
+    DrawColorGuard colorGuard(*u8g2, 2); // Set to XOR for transparency, restore on exit
 
     int screenW = renderer.getWidth();
 
@@ -80,7 +80,6 @@ void AuroraWeatherEffect::drawBackground() {
             }
         }
     }
-    u8g2->setDrawColor(originalColor);
 }
 
 void AuroraWeatherEffect::drawForeground() {}

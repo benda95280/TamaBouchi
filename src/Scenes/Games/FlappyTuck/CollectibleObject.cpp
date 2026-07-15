@@ -1,5 +1,6 @@
 #include "CollectibleObject.h"
 #include <cmath> // For round
+#include "DrawColorGuard.h"
 
 CollectibleObject::CollectibleObject(float x, float y, CollectibleType type, const GraphicAssetData& asset)
     : _x(x), _y(y), _type(type), _asset(asset), _currentFrame(0), _lastFrameUpdateTime(0) {}
@@ -32,19 +33,16 @@ void CollectibleObject::draw(Renderer& renderer) {
     }
 
     if (bitmapToDraw) {
-        uint8_t originalColor = u8g2->getDrawColor(); // Store original color
-        u8g2->setDrawColor(1); // Ensure drawing in white (or non-background color)
-        
+        DrawColorGuard colorGuard(*u8g2, 1); // Set to white, restore on exit
+
         // The coordinates passed to drawXBMP should be the final screen coordinates.
         // Renderer's getXOffset/getYOffset are for the main game screen offset on the physical display.
         // drawX/drawY are logical game coordinates.
-        u8g2->drawXBMP(renderer.getXOffset() + drawX, 
-                       renderer.getYOffset() + drawY, 
-                       _asset.width, 
-                       _asset.height, 
+        u8g2->drawXBMP(renderer.getXOffset() + drawX,
+                       renderer.getYOffset() + drawY,
+                       _asset.width,
+                       _asset.height,
                        bitmapToDraw);
-        
-        u8g2->setDrawColor(originalColor); // Restore original color
     }
 }
 

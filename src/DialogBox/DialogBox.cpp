@@ -4,6 +4,7 @@
 #include "SerialForwarder.h" // Include for logging
 #include "../DebugUtils.h"   // Include for debug utilities
 #include <cstring>           // For strncpy, strlen, strncmp
+#include "DrawColorGuard.h"
 // Forward declare global logger pointer
 extern SerialForwarder *forwardedSerial_ptr;
 // Constants for scroll arrow rendering
@@ -652,7 +653,7 @@ void DialogBox::draw()
     if (!u8g2)
         return;
 
-    uint8_t originalColor = u8g2->getDrawColor();
+    DrawColorGuard colorGuard(*u8g2); // Save current color, restore on exit
 
     u8g2->setDrawColor(1);
     u8g2->drawRBox(_boxX, _boxY, _boxW, _boxH, _cornerRadius);
@@ -687,8 +688,6 @@ void DialogBox::draw()
     {
         drawTemporaryDots();
     }
-
-    u8g2->setDrawColor(originalColor);
 }
 bool DialogBox::isActive() const { return _active; }
 bool DialogBox::isTemporary() const { return _active && _isTemporary; }

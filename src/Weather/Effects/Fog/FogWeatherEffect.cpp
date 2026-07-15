@@ -5,6 +5,7 @@
 #include "../../../System/GameContext.h"
 #include "../../../DebugUtils.h"
 #include "Renderer.h"
+#include "DrawColorGuard.h"
 
 FogWeatherEffect::FogWeatherEffect(GameContext& context)
     : WeatherEffectBase(context) {
@@ -97,8 +98,7 @@ void FogWeatherEffect::drawForeground() {
     U8G2* u8g2 = _context.display;
     Renderer& renderer = *_context.renderer;
 
-    uint8_t originalColor = u8g2->getDrawColor();
-    u8g2->setDrawColor(2); // Use XOR for transparency
+    DrawColorGuard colorGuard(*u8g2, 2); // Set to XOR for transparency, restore on exit
 
     // Define the vertical zone where fog can appear and fade.
     const int baseFogY = renderer.getHeight() / 2 - 5;
@@ -157,8 +157,6 @@ void FogWeatherEffect::drawForeground() {
             }
         }
     }
-    
-    u8g2->setDrawColor(originalColor);
 }
 
 WeatherType FogWeatherEffect::getType() const {

@@ -1,11 +1,12 @@
 #include "CloudyWeatherEffect.h"
-#include <cmath>     
-#include <algorithm> 
+#include <cmath>
+#include <algorithm>
 #include <U8g2lib.h>
 #include "../../../System/GameContext.h" // Ensure GameContext is known for _context usage
 #include "../../../DebugUtils.h"
 #include "SerialForwarder.h"
 #include "Renderer.h"
+#include "DrawColorGuard.h"
 
 
 CloudyWeatherEffect::CloudyWeatherEffect(GameContext& context) // Takes GameContext
@@ -97,8 +98,7 @@ void CloudyWeatherEffect::drawBackground() {
     U8G2* u8g2 = _context.display;
     Renderer& renderer = *_context.renderer;
 
-    uint8_t originalColor = u8g2->getDrawColor();
-    u8g2->setDrawColor(1);
+    DrawColorGuard colorGuard(*u8g2, 1); // Set to white, restore on exit
 
     int screenTopOffset = renderer.getYOffset();
     int cloudBottomRenderLimit_abs = screenTopOffset + renderer.getHeight() / 2 - 5 + CLOUD_VERTICAL_OFFSET;
@@ -129,7 +129,6 @@ void CloudyWeatherEffect::drawBackground() {
             }
         }
     }
-    u8g2->setDrawColor(originalColor);
 }
 
 void CloudyWeatherEffect::drawForeground() {}

@@ -1,11 +1,12 @@
 #include "RainbowWeatherEffect.h"
 #include <U8g2lib.h>
-#include <cmath>     
-#include <algorithm> 
-#include <memory>    
+#include <cmath>
+#include <algorithm>
+#include <memory>
 #include "../../../System/GameContext.h" // Ensure GameContext is known
 #include "../../../DebugUtils.h"
 #include "SerialForwarder.h"
+#include "DrawColorGuard.h"
 
 
 
@@ -113,21 +114,19 @@ void RainbowWeatherEffect::drawProgrammaticRainbow() {
     U8G2* u8g2 = _context.display;
     Renderer& renderer = *_context.renderer;
 
-    uint8_t originalColor = u8g2->getDrawColor();
-    u8g2->setDrawColor(1);
+    DrawColorGuard colorGuard(*u8g2, 1); // Set to white, restore on exit
 
     for (int i = 0; i < _numRainbowBands; ++i) {
         int currentBandStartRadius = static_cast<int>(_rainbowStartRadius + i * (_rainbowBandThickness + _rainbowBandSpacing));
-        
+
         for (int thickness_offset = 0; thickness_offset < _rainbowBandThickness; ++thickness_offset) {
             int r = currentBandStartRadius + thickness_offset;
             if (r <= 0) continue;
-            u8g2->drawCircle(renderer.getXOffset() + _rainbowCenterX, 
-                             renderer.getYOffset() + _rainbowCenterY, 
+            u8g2->drawCircle(renderer.getXOffset() + _rainbowCenterX,
+                             renderer.getYOffset() + _rainbowCenterY,
                              r, U8G2_DRAW_UPPER_LEFT | U8G2_DRAW_UPPER_RIGHT);
         }
     }
-    u8g2->setDrawColor(originalColor);
 }
 
 void RainbowWeatherEffect::initCloudsRainbow(unsigned long currentTime) {
@@ -219,26 +218,25 @@ void RainbowWeatherEffect::drawCloudsRainbow() {
     U8G2* u8g2 = _context.display;
     Renderer& renderer = *_context.renderer;
 
-    uint8_t originalColor = u8g2->getDrawColor();
+    DrawColorGuard colorGuard(*u8g2); // Save current color, restore on exit
     int screenTopOffset = renderer.getYOffset();
-    // int cloudBottomRenderLimit_abs = renderer.getYOffset() + renderer.getHeight();  // Not strictly used with current logic
 
     for (int i = 0; i < MAX_CLOUDS_RAINBOW; ++i) {
         if (_clouds[i].active) {
-            int cloudBaseLineY_abs = screenTopOffset + static_cast<int>(round(_clouds[i].y)); 
+            int cloudBaseLineY_abs = screenTopOffset + static_cast<int>(round(_clouds[i].y));
             for (const auto& circle : _clouds[i].circles) {
                 float r = circle.radius; if (r < 1.0f) r = 1.0f;
                 int R_int = static_cast<int>(round(r));
                 int absCircleCenterX = renderer.getXOffset() + static_cast<int>(round(_clouds[i].x + circle.relativeX));
-                int absCircleCenterY = cloudBaseLineY_abs + static_cast<int>(round(circle.relativeY)); 
+                int absCircleCenterY = cloudBaseLineY_abs + static_cast<int>(round(circle.relativeY));
 
                 bool overRainbow = isCoordOverRainbow(absCircleCenterX, absCircleCenterY);
-                u8g2->setDrawColor(overRainbow ? 2 : 1); 
+                u8g2->setDrawColor(overRainbow ? 2 : 1);
 
                 for (int y_scan_offset = -R_int; y_scan_offset <= R_int; ++y_scan_offset) {
                     int current_y_scan_abs = absCircleCenterY + y_scan_offset;
-                    
-                    if (current_y_scan_abs >= cloudBaseLineY_abs + R_int) continue; 
+
+                    if (current_y_scan_abs >= cloudBaseLineY_abs + R_int) continue;
                     if (current_y_scan_abs < screenTopOffset) continue;
                     if (current_y_scan_abs >= screenTopOffset + renderer.getHeight()) continue;
 
@@ -250,14 +248,13 @@ void RainbowWeatherEffect::drawCloudsRainbow() {
 
                     if (x_span_int > 0) {
                         u8g2->drawHLine(absCircleCenterX - x_span_int, current_y_scan_abs, x_span_int * 2 + 1);
-                    } else { 
-                        u8g2->drawPixel(absCircleCenterX, current_y_scan_abs); 
+                    } else {
+                        u8g2->drawPixel(absCircleCenterX, current_y_scan_abs);
                     }
                 }
             }
         }
     }
-    u8g2->setDrawColor(originalColor);
 }
 
 void RainbowWeatherEffect::drawBackground() {

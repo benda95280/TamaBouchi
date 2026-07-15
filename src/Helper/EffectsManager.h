@@ -1,9 +1,9 @@
 #ifndef EFFECTS_MANAGER_H
 #define EFFECTS_MANAGER_H
 
-#include <Arduino.h> 
-#include <vector> 
-#include <algorithm> // <<< NEW INCLUDE for std::swap (or use a manual swap)
+#include <Arduino.h>
+#include <array>
+#include <algorithm> // For std::fill, std::swap
 
 // Forward declaration
 class Renderer;
@@ -43,16 +43,18 @@ private:
     unsigned long _fadeOutToBlackDurationMs = 2000;
     float _fadeOutTargetCoverage = 0.0f; 
 
-    std::vector<bool> _fadeOverlayMask; 
-    int _fadeMaskWidthChunks = 0;
-    int _fadeMaskHeightChunks = 0;
     // Consider making FADE_PIXEL_CHUNK_SIZE configurable or slightly larger
     static const int FADE_PIXEL_CHUNK_SIZE = 2; // Try 4 or 8 if still laggy
+    static constexpr int FADE_MASK_WIDTH_CHUNKS  = (128 + FADE_PIXEL_CHUNK_SIZE - 1) / FADE_PIXEL_CHUNK_SIZE;
+    static constexpr int FADE_MASK_HEIGHT_CHUNKS = (64  + FADE_PIXEL_CHUNK_SIZE - 1) / FADE_PIXEL_CHUNK_SIZE;
+    static constexpr int FADE_MASK_SIZE = FADE_MASK_WIDTH_CHUNKS * FADE_MASK_HEIGHT_CHUNKS;
 
-    // --- NEW MEMBERS FOR FISHER-YATES FADE ---
-    std::vector<int> _shuffledChunkIndices;
+    std::array<bool, FADE_MASK_SIZE> _fadeOverlayMask{};
+
+    // --- FISHER-YATES FADE ---
+    std::array<int, FADE_MASK_SIZE> _shuffledChunkIndices{};
     int _nextChunkToBlackenIndex = 0;
-    // --- END NEW MEMBERS ---
+    // --- END FISHER-YATES FADE ---
 };
 
 #endif // EFFECTS_MANAGER_H
