@@ -1,12 +1,14 @@
 #ifndef GAME_CONTEXT_H
 #define GAME_CONTEXT_H
 
-#include "WakeUpInfo.h" // <<< INCLUDE NEW HEADER
+#include "WakeUpInfo.h"
+#include "Helper/FastRNG.h"
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 // Forward declarations for all managed services
 class GameStats;
 class WiFiManager;
-class BluetoothManager;
 class SerialCommandHandler;
 class SerialForwarder;
 class Renderer;
@@ -21,11 +23,20 @@ class PathGenerator;
 class Preferences; 
 class U8G2;
 class PrequelManager;      
+class DialogBox;
+class EffectsManager;
+class ParticleSystem;
+
+#include "Transitions/PageFlipTransition.h"
 
 struct GameContext {
+    // Cached millis() value for the current loop iteration
+    // Updated once per loop() call to avoid redundant system calls
+    unsigned long currentTime = 0;
+
+    PageFlipTransition pageFlipTransition{1.5f};
     GameStats* gameStats = nullptr;
     WiFiManager* wifiManager = nullptr;
-    BluetoothManager* bluetoothManager = nullptr;
     SerialCommandHandler* commandHandler = nullptr; 
     SerialForwarder* serialForwarder = nullptr;
     Renderer* renderer = nullptr;                   
@@ -41,7 +52,14 @@ struct GameContext {
     U8G2* display = nullptr;          
     const uint8_t* defaultFont = nullptr; 
     PrequelManager* prequelManager = nullptr;
+    DialogBox* dialogBox = nullptr;
+    EffectsManager* effectsManager = nullptr;
+    ParticleSystem* particleSystem = nullptr;
     WakeUpInfo lastWakeUpInfo;
+    FastRNG rng;
+
+    // Mutex to protect U8G2 buffer during rendering/streaming
+    SemaphoreHandle_t displayMutex = nullptr; 
 
     GameContext() = default;
 };

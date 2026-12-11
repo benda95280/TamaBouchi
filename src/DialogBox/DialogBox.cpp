@@ -1,106 +1,32 @@
 #include "DialogBox.h"
-#include <algorithm>         // For std::max, std::min
-#include <vector>            // Include vector for word splitting
-#include "SerialForwarder.h" // Include for logging
-#include "../DebugUtils.h"   // Include for debug utilities
-#include <cstring>           // For strncpy, strlen, strncmp
-#include "DrawColorGuard.h"
-// Forward declare global logger pointer
+#include <U8g2lib.h>
+#include <algorithm>
+#include "SerialForwarder.h"
+#include "../DebugUtils.h"
+#include <cstring>
+#include "../GlobalMappings.h"
+
 extern SerialForwarder *forwardedSerial_ptr;
+
 // Constants for scroll arrow rendering
-const int ARROW_HEIGHT = 5;
-const int ARROW_BASE_WIDTH_DIVISOR = 2;
-const int ARROW_VERTICAL_MARGIN = 2;
+const int ARROW_HEIGHT = DIALOG_ARROW_HEIGHT;
+const int ARROW_BASE_WIDTH_DIVISOR = DIALOG_ARROW_BASE_WIDTH_DIVISOR;
+const int ARROW_VERTICAL_MARGIN = DIALOG_ARROW_VERTICAL_MARGIN;
 const int ARROW_TOTAL_SPACE_PER_END = ARROW_HEIGHT + ARROW_VERTICAL_MARGIN;
-// --- Helper to split string by space ---
-void splitStringToWords(const String &text, std::vector<String> &words)
-{
-    int lastSpace = -1;
-    for (int i = 0; i < text.length(); ++i)
-    {
-        if (text.charAt(i) == ' ')
-        {
-            if (i > lastSpace + 1)
-            {
-                words.push_back(text.substring(lastSpace + 1, i));
-            }
-            lastSpace = i;
-        }
-    }
-    if (lastSpace + 1 < text.length())
-    {
-        words.push_back(text.substring(lastSpace + 1));
-    }
-}
-// --- Helper to split string by newline ---
-void splitStringByNewline(const String &text, std::vector<String> &lines)
-{
-    int lastPos = 0;
-    for (int i = 0; i < text.length(); ++i)
-    {
-        if (text.charAt(i) == '\n' || text.charAt(i) == '\r')
-        {
-            lines.push_back(text.substring(lastPos, i));
-            if (text.charAt(i) == '\r' && i + 1 < text.length() && text.charAt(i + 1) == '\n')
-            {
-                i++;
-            }
-            lastPos = i + 1;
-        }
-    }
-    if (lastPos < text.length())
-    {
-        lines.push_back(text.substring(lastPos));
-    }
-    if (text.isEmpty() && lines.empty())
-    {
-        lines.push_back("");
-    }
-}
+
 DialogBox::DialogBox(Renderer &renderer) : _renderer(renderer)
 {
     calculateLayout();
 }
+
 DialogBox::~DialogBox()
 {
-    deallocateLineBuffers();
+    // No heap cleanup needed — _lineBuffers is a static member array
 }
-
-// --- NEW: Dynamic Buffer Management ---
-void DialogBox::allocateLineBuffers()
-{
-    if (_lineBuffers != nullptr)
-    {
-        // Already allocated, just reset the line count
-        _numActiveLines = 0;
-        return;
-    }
-    debugPrint("DIALOG_BOX", "Allocating line buffers (600 bytes).");
-    _lineBuffers = new (std::nothrow) char[MAX_DIALOG_LINES * MAX_LINE_LENGTH];
-    if (_lineBuffers == nullptr) {
-        debugPrint("DIALOG_BOX", "FATAL: Failed to allocate memory for DialogBox line buffers!");
-        _lineCapacity = 0;
-        return;
-    }
-    _lineCapacity = MAX_DIALOG_LINES;
-    _numActiveLines = 0;
-}
-void DialogBox::deallocateLineBuffers()
-{
-    if (_lineBuffers != nullptr)
-    {
-        debugPrint("DIALOG_BOX", "Deallocating line buffers.");
-        delete[] _lineBuffers;
-        _lineBuffers = nullptr;
-    }
-    _lineCapacity = 0;
-    _numActiveLines = 0;
-}
-// --- END NEW ---
 
 void DialogBox::calculateLayout()
 {
-    U8G2 *u8g2 = _renderer.getU8G2();
+    U8G2 *u8g2 = static_cast<U8G2*>(_renderer.getNativeDisplay());
     if (!u8g2)
         return;
 
@@ -131,6 +57,7 @@ void DialogBox::calculateLayout()
 
     updateScrollability();
 }
+
 void DialogBox::updateScrollability()
 {
     if (!_active || _numActiveLines <= _visibleLines)
@@ -144,71 +71,93 @@ void DialogBox::updateScrollability()
         _canScrollDown = (_topLineIndex < _numActiveLines - _visibleLines);
     }
 }
+
+void DialogBox::parseAndAppend(const char* text)
+{
+    if (!text)
+        return;
+
+    const char *start = text;
+    const char *p = text;
+    while (*p != '\0')
+    {
+        if (*p == '\n' || *p == '\r')
+        {
+            size_t len = p - start;
+            if (len > 0)
+            {
+                // [OPTIMIZATION] Shrink to MAX_LINE_LENGTH to reduce stack risk
+                char temp[MAX_LINE_LENGTH];
+                size_t copyLen = (len < sizeof(temp) - 1) ? len : sizeof(temp) - 1;
+                memcpy(temp, start, copyLen);
+                temp[copyLen] = '\0';
+                processAndAddLine(temp);
+            }
+            else
+            {
+                processAndAddLine("");
+            }
+            if (*p == '\r' && *(p + 1) == '\n')
+                p++; // Handle CRLF
+            start = p + 1;
+        }
+        p++;
+        if (_numActiveLines >= _lineCapacity)
+            break;
+    }
+
+    if (*start != '\0' && _numActiveLines < _lineCapacity)
+    {
+        processAndAddLine(start);
+    }
+}
+
 void DialogBox::_setInitialContent(const char *text)
 {
-    // Buffers are now allocated on demand, but this logic stays mostly the same
-    _numActiveLines = 0; 
-    if (!_lineBuffers) { // Should have been allocated by show()
-        debugPrint("DIALOG_BOX", "Error: _setInitialContent called before buffers were allocated!");
-        return;
-    }
+    _numActiveLines = 0;
 
     if (!text || text[0] == '\0')
     {
         if (_numActiveLines < _lineCapacity)
-        {                                           
-            _lineBuffers[_numActiveLines * MAX_LINE_LENGTH] = '\0'; // Store an empty string
+        {
+            _lineBuffers[_numActiveLines][0] = '\0';
             _numActiveLines++;
         }
         updateScrollability();
         return;
     }
-    String inputText = text; 
-    std::vector<String> inputLines;
-    splitStringByNewline(inputText, inputLines);
 
-    for (const String &line : inputLines)
-    {
-        if (_numActiveLines >= _lineCapacity)
-        {
-            debugPrint("DIALOG_BOX", "Warning: MAX_DIALOG_LINES reached in _setInitialContent. Truncating.");
-            break;
-        }
-        processAndAddLine(line); // processAndAddLine now populates _lineBuffers
-    }
+    parseAndAppend(text);
+
     _topLineIndex = 0;
     updateScrollability();
 }
+
 void DialogBox::show(const char *initialMessage)
 {
     if (_active)
     {
-        debugPrint("DIALOG_BOX", "show called while already active. Ignoring.");
+        debugPrint(DebugFeature::DIALOG_BOX, "show called while already active. Ignoring.");
         return;
     }
     
-    allocateLineBuffers(); // MODIFIED: Allocate memory on show
-    if (_lineCapacity == 0) return; // Allocation failed
-
-    debugPrint("DIALOG_BOX", "Showing permanent message.");
+    debugPrint(DebugFeature::DIALOG_BOX, "Showing permanent message.");
     _isTemporary = false;
     _isAutoScrolling = false;
     _active = true;
     _setInitialContent(initialMessage);
     calculateLayout();
 }
+
 void DialogBox::showTemporary(const char *message, unsigned long durationMs)
 {
     if (_active)
     {
-        debugPrint("DIALOG_BOX", "showTemporary called while already active. Ignoring.");
+        debugPrint(DebugFeature::DIALOG_BOX, "showTemporary called while already active. Ignoring.");
         return;
     }
 
-    allocateLineBuffers(); // MODIFIED: Allocate memory on show
-    if (_lineCapacity == 0) return; // Allocation failed
-
-    debugPrintf("DIALOG_BOX", "Showing temporary message for %lu ms", durationMs);
+    debugPrintf(DebugFeature::DIALOG_BOX, "Showing temporary message for %lu ms\r\n", durationMs);
     _isTemporary = true;
     _active = true;
     _setInitialContent(message);
@@ -235,12 +184,17 @@ void DialogBox::showTemporary(const char *message, unsigned long durationMs)
             }
             _dynamicScrollIntervalMs = std::max(MIN_AUTO_SCROLL_INTERVAL_MS, _dynamicScrollIntervalMs);
             _dynamicScrollIntervalMs = std::min(MAX_AUTO_SCROLL_INTERVAL_MS, _dynamicScrollIntervalMs);
+
+            // NEW: Extend the total display time if scrolling requires more time than provided
+            unsigned long requiredScrollTime = linesToScroll * _dynamicScrollIntervalMs;
+            if (requiredScrollTime + MIN_AUTO_SCROLL_INTERVAL_MS > durationMs) {
+                _tempMessageEndTime = millis() + requiredScrollTime + (MIN_AUTO_SCROLL_INTERVAL_MS * 2);
+            }
         }
         else
         {
             _dynamicScrollIntervalMs = 1500;
         }
-        debugPrintf("DIALOG_BOX", "Temporary message auto-scroll enabled. Interval: %lu ms", _dynamicScrollIntervalMs);
     }
     else
     {
@@ -248,20 +202,46 @@ void DialogBox::showTemporary(const char *message, unsigned long durationMs)
         _dynamicScrollIntervalMs = 1500;
     }
 }
-void DialogBox::processAndAddLine(const String &textLine)
+
+int DialogBox::getFormattedStrWidth(const char* str)
 {
-    U8G2 *u8g2 = _renderer.getU8G2();
-    if (!u8g2 || !_lineBuffers)
+    U8G2 *u8g2 = static_cast<U8G2*>(_renderer.getNativeDisplay());
+    if (!u8g2 || !str) return 0;
+    
+    char cleanBuf[MAX_LINE_LENGTH];
+    int cleanLen = 0;
+    
+    for (int i = 0; str[i] != '\0' && cleanLen < MAX_LINE_LENGTH - 1; ++i)
+    {
+        if (str[i] == '<')
+        {
+            if (strncmp(str + i, "<b>", 3) == 0 || strncmp(str + i, "<u>", 3) == 0)
+            {
+                i += 2;
+                continue;
+            }
+            else if (strncmp(str + i, "</b>", 4) == 0 || strncmp(str + i, "</u>", 4) == 0)
+            {
+                i += 3;
+                continue;
+            }
+        }
+        cleanBuf[cleanLen++] = str[i];
+    }
+    cleanBuf[cleanLen] = '\0';
+    return u8g2->getStrWidth(cleanBuf);
+}
+
+void DialogBox::processAndAddLine(const char* textLine)
+{
+    U8G2 *u8g2 = static_cast<U8G2*>(_renderer.getNativeDisplay());
+    if (!u8g2)
     {
         if (_numActiveLines < _lineCapacity)
         {
-            strncpy(&_lineBuffers[_numActiveLines * MAX_LINE_LENGTH], textLine.c_str(), MAX_LINE_LENGTH - 1);
-            _lineBuffers[(_numActiveLines * MAX_LINE_LENGTH) + MAX_LINE_LENGTH - 1] = '\0';
+            strncpy(_lineBuffers[_numActiveLines], textLine ? textLine : "", MAX_LINE_LENGTH - 1);
+            _lineBuffers[_numActiveLines][MAX_LINE_LENGTH - 1] = '\0';
             _numActiveLines++;
-        }
-        else
-        {
-            debugPrint("DIALOG_BOX", "Warning: MAX_DIALOG_LINES reached in processAndAddLine (no u8g2/buffer). Truncating.");
         }
         return;
     }
@@ -272,115 +252,97 @@ void DialogBox::processAndAddLine(const String &textLine)
     {
         if (_numActiveLines < _lineCapacity)
         {
-            strncpy(&_lineBuffers[_numActiveLines * MAX_LINE_LENGTH], textLine.c_str(), MAX_LINE_LENGTH - 1);
-            _lineBuffers[(_numActiveLines * MAX_LINE_LENGTH) + MAX_LINE_LENGTH - 1] = '\0';
+            strncpy(_lineBuffers[_numActiveLines], textLine ? textLine : "", MAX_LINE_LENGTH - 1);
+            _lineBuffers[_numActiveLines][MAX_LINE_LENGTH - 1] = '\0';
             _numActiveLines++;
-        }
-        else
-        {
-            debugPrint("DIALOG_BOX", "Warning: MAX_DIALOG_LINES reached in processAndAddLine (no text width). Truncating.");
         }
         return;
     }
 
-    if (textLine.isEmpty())
+    if (!textLine || textLine[0] == '\0')
     {
         if (_numActiveLines < _lineCapacity)
         {
-            _lineBuffers[_numActiveLines * MAX_LINE_LENGTH] = '\0';
+            _lineBuffers[_numActiveLines][0] = '\0';
             _numActiveLines++;
-        }
-        else
-        {
-            debugPrint("DIALOG_BOX", "Warning: MAX_DIALOG_LINES reached while adding empty line. Truncating.");
         }
         return;
     }
 
-    String currentWrappedLine = "";
-    String remainingText = textLine;
+    // [FIX] Perform chunking across long un-split text sequences
+    int lineStart = 0;
+    int len = (int)strlen(textLine);
 
-    while (remainingText.length() > 0)
+    while (len - lineStart > 0)
     {
         if (_numActiveLines >= _lineCapacity)
-        { 
-            debugPrint("DIALOG_BOX", "Warning: MAX_DIALOG_LINES reached during line wrapping. Truncating.");
             break;
-        }
 
-        if (u8g2->getStrWidth(remainingText.c_str()) <= maxTextWidth)
+        char testBuf[MAX_LINE_LENGTH + 1];
+        int maxPossibleLen = std::min((int)MAX_LINE_LENGTH - 1, len - lineStart);
+        
+        memcpy(testBuf, textLine + lineStart, maxPossibleLen);
+        testBuf[maxPossibleLen] = '\0';
+
+        if (getFormattedStrWidth(testBuf) <= maxTextWidth)
         {
-            currentWrappedLine = remainingText;
-            remainingText = "";
+            strncpy(_lineBuffers[_numActiveLines], testBuf, MAX_LINE_LENGTH - 1);
+            _lineBuffers[_numActiveLines][MAX_LINE_LENGTH - 1] = '\0';
+            _numActiveLines++;
+            lineStart += maxPossibleLen;
         }
         else
         {
-            int wrapAt = -1;
-            for (int i = remainingText.length() - 1; i >= 0; --i)
-            {
-                if (u8g2->getStrWidth(remainingText.substring(0, i).c_str()) <= maxTextWidth)
-                {
-                    int lastSpace = remainingText.substring(0, i).lastIndexOf(' ');
-                    if (lastSpace != -1 && u8g2->getStrWidth(remainingText.substring(0, lastSpace).c_str()) > 0)
-                    {
-                        wrapAt = lastSpace;
-                    }
-                    else
-                    {
-                        wrapAt = i;
-                    }
+            int fitLen = 1;
+            int low = 1, high = maxPossibleLen;
+            
+            while (low <= high) {
+                int mid = (low + high) / 2;
+                char saved = testBuf[mid];
+                testBuf[mid] = '\0';
+                if (getFormattedStrWidth(testBuf) <= maxTextWidth) {
+                    fitLen = mid;
+                    low = mid + 1;
+                } else {
+                    high = mid - 1;
+                }
+                testBuf[mid] = saved;
+            }
+
+            int bestEnd = fitLen;
+            int copyEnd = fitLen;
+            for (int i = fitLen; i >= 1; --i) {
+                if (testBuf[i - 1] == ' ') {
+                    bestEnd = i;
+                    copyEnd = i - 1; // Exclude the trailing space from the drawn line
                     break;
                 }
             }
-            if (wrapAt <= 0)
-            {
-                for (int i = 1; i <= remainingText.length(); ++i)
-                {
-                    if (u8g2->getStrWidth(remainingText.substring(0, i).c_str()) > maxTextWidth)
-                    {
-                        wrapAt = i - 1;
-                        break;
-                    }
-                }
-                if (wrapAt <= 0)
-                    wrapAt = remainingText.length();
-            }
-            currentWrappedLine = remainingText.substring(0, wrapAt);
-            remainingText = remainingText.substring(wrapAt);
-            remainingText.trim();
+
+            if (bestEnd <= 0) { bestEnd = 1; copyEnd = 1; }
+
+            memcpy(_lineBuffers[_numActiveLines], textLine + lineStart, copyEnd);
+            _lineBuffers[_numActiveLines][copyEnd] = '\0';
+            _numActiveLines++;
+
+            lineStart += bestEnd;
+            while (lineStart < len && textLine[lineStart] == ' ') lineStart++;
         }
-        // MODIFIED: Use new buffer access method
-        char* currentLinePtr = &_lineBuffers[_numActiveLines * MAX_LINE_LENGTH];
-        strncpy(currentLinePtr, currentWrappedLine.c_str(), MAX_LINE_LENGTH - 1);
-        currentLinePtr[MAX_LINE_LENGTH - 1] = '\0';
-        _numActiveLines++;
-        currentWrappedLine = "";
     }
 }
+
 DialogBox &DialogBox::addText(const char *text)
 {
-    if (!text || !_lineBuffers)
+    if (!text)
         return *this;
     if (_isTemporary)
     {
-        debugPrint("DIALOG_BOX", "Converting temporary to permanent due to addText. Auto-scroll disabled.");
         _isTemporary = false;
         _isAutoScrolling = false;
     }
 
-    String inputText = text; 
-    std::vector<String> inputLines;
-    splitStringByNewline(inputText, inputLines);
+    parseAndAppend(text);
 
-    for (const String &line : inputLines)
-    {
-        if (_numActiveLines >= _lineCapacity)
-        { 
-            debugPrint("DIALOG_BOX", "Warning: MAX_DIALOG_LINES reached in addText. Truncating.");
-            break;
-        }
-        processAndAddLine(line);
-    }
     _topLineIndex = std::max(0, std::min(_topLineIndex, _numActiveLines - _visibleLines));
     updateScrollability();
     if (!_isTemporary)
@@ -389,6 +351,7 @@ DialogBox &DialogBox::addText(const char *text)
     }
     return *this;
 }
+
 void DialogBox::update(unsigned long currentTime)
 {
     if (!_active)
@@ -407,7 +370,6 @@ void DialogBox::update(unsigned long currentTime)
 
         if (!autoScrollJustFinishedReading && currentTime >= _tempMessageEndTime)
         {
-            debugPrint("DIALOG_BOX", "Temporary message timed out. Closing.");
             close();
             return;
         }
@@ -428,13 +390,11 @@ void DialogBox::update(unsigned long currentTime)
                 updateScrollability();
 
                 _lastAutoScrollTime = currentTime;
-                debugPrintf("DIALOG_BOX", "Auto-scrolled. New top: %d", _topLineIndex);
 
                 if (!_canScrollDown)
                 {
                     _isAutoScrolling = false;
                     _tempMessageEndTime = std::max(_tempMessageEndTime, currentTime + _dynamicScrollIntervalMs);
-                    debugPrintf("DIALOG_BOX", "Auto-scroll reached bottom. Extended end time to: %lu", _tempMessageEndTime);
                 }
             }
         }
@@ -444,15 +404,15 @@ void DialogBox::update(unsigned long currentTime)
             if (_lastAutoScrollTime != 0)
             {
                 _tempMessageEndTime = std::max(_tempMessageEndTime, currentTime + _dynamicScrollIntervalMs);
-                debugPrintf("DIALOG_BOX", "Auto-scroll stopped (no more scroll). Extended end time to: %lu", _tempMessageEndTime);
                 _lastAutoScrollTime = 0;
             }
         }
     }
 }
+
 void DialogBox::drawScrollbar()
 {
-    U8G2 *u8g2 = _renderer.getU8G2();
+    U8G2 *u8g2 = static_cast<U8G2*>(_renderer.getNativeDisplay());
     if (!u8g2)
         return;
 
@@ -480,9 +440,10 @@ void DialogBox::drawScrollbar()
         u8g2->drawBox(_scrollbarX, handleY, _scrollbarWidth, handleHeight);
     }
 }
+
 void DialogBox::drawScrollArrows()
 {
-    U8G2 *u8g2 = _renderer.getU8G2();
+    U8G2 *u8g2 = static_cast<U8G2*>(_renderer.getNativeDisplay());
     if (!u8g2)
         return;
 
@@ -533,25 +494,19 @@ void DialogBox::drawScrollArrows()
                            arrowCenterX, downArrowBaseY);
     }
 }
+
 void DialogBox::drawTemporaryDots()
 {
-    U8G2 *u8g2 = _renderer.getU8G2();
+    U8G2 *u8g2 = static_cast<U8G2*>(_renderer.getNativeDisplay());
     if (!u8g2)
         return;
 
     const char *dots;
     switch (_dotAnimationState)
     {
-    case 0:
-        dots = ".";
-        break;
-    case 1:
-        dots = "..";
-        break;
-    case 2:
-    default:
-        dots = "...";
-        break;
+    case 0: dots = "."; break;
+    case 1: dots = ".."; break;
+    case 2: default: dots = "..."; break;
     }
 
     u8g2->setFont(_font);
@@ -563,9 +518,10 @@ void DialogBox::drawTemporaryDots()
     u8g2->setFontPosTop();
     u8g2->drawStr(dotsX, dotsY, dots);
 }
+
 void DialogBox::drawFormattedLine(const char *lineStr, int yPos, int clipRightX)
 {
-    U8G2 *u8g2 = _renderer.getU8G2();
+    U8G2 *u8g2 = static_cast<U8G2*>(_renderer.getNativeDisplay());
     if (!u8g2 || !lineStr)
         return;
 
@@ -573,7 +529,6 @@ void DialogBox::drawFormattedLine(const char *lineStr, int yPos, int clipRightX)
     bool isBold = false;
     bool isUnderline = false;
 
-    // Temporary buffer for segments between tags
     char segmentBuffer[MAX_LINE_LENGTH];
     int segmentLen = 0;
 
@@ -582,49 +537,51 @@ void DialogBox::drawFormattedLine(const char *lineStr, int yPos, int clipRightX)
     for (unsigned int i = 0; lineStr[i] != '\0'; ++i)
     {
         bool tagFound = false;
-        // Check for tags
-        if (strncmp(lineStr + i, "<b>", 3) == 0)
+        if (lineStr[i] == '<')
         {
-            tagFound = true;
-            isBold = true;
-            i += 2;
-        }
-        else if (strncmp(lineStr + i, "</b>", 4) == 0)
-        {
-            tagFound = true;
-            isBold = false;
-            i += 3;
-        }
-        else if (strncmp(lineStr + i, "<u>", 3) == 0)
-        {
-            tagFound = true;
-            isUnderline = true;
-            i += 2;
-        }
-        else if (strncmp(lineStr + i, "</u>", 4) == 0)
-        {
-            tagFound = true;
-            isUnderline = false;
-            i += 3;
+            if (strncmp(lineStr + i, "<b>", 3) == 0)
+            {
+                tagFound = true;
+                isBold = true;
+                i += 2;
+            }
+            else if (strncmp(lineStr + i, "</b>", 4) == 0)
+            {
+                tagFound = true;
+                isBold = false;
+                i += 3;
+            }
+            else if (strncmp(lineStr + i, "<u>", 3) == 0)
+            {
+                tagFound = true;
+                isUnderline = true;
+                i += 2;
+            }
+            else if (strncmp(lineStr + i, "</u>", 4) == 0)
+            {
+                tagFound = true;
+                isUnderline = false;
+                i += 3;
+            }
         }
 
         if (tagFound)
-        { // If a tag was processed, draw the preceding segment
+        {
             if (segmentLen > 0)
             {
-                segmentBuffer[segmentLen] = '\0'; // Null-terminate the segment
+                segmentBuffer[segmentLen] = '\0';
                 u8g2->drawStr(currentX, yPos, segmentBuffer);
                 int segmentWidth = u8g2->getStrWidth(segmentBuffer);
                 if (isBold && !tagFound)
-                    u8g2->drawStr(currentX + 1, yPos, segmentBuffer); // Apply bold only if it was active for this segment
+                    u8g2->drawStr(currentX + 1, yPos, segmentBuffer);
                 if (isUnderline && !tagFound)
                     u8g2->drawHLine(currentX, yPos + _lineHeight - 2, segmentWidth);
                 currentX += segmentWidth;
-                segmentLen = 0; // Reset segment buffer
+                segmentLen = 0;
             }
         }
         else
-        { // Not a tag, add character to current segment
+        {
             if (segmentLen < MAX_LINE_LENGTH - 1)
             {
                 segmentBuffer[segmentLen++] = lineStr[i];
@@ -632,7 +589,6 @@ void DialogBox::drawFormattedLine(const char *lineStr, int yPos, int clipRightX)
         }
     }
 
-    // Draw any remaining segment
     if (segmentLen > 0)
     {
         segmentBuffer[segmentLen] = '\0';
@@ -643,17 +599,18 @@ void DialogBox::drawFormattedLine(const char *lineStr, int yPos, int clipRightX)
         if (isUnderline)
             u8g2->drawHLine(currentX, yPos + _lineHeight - 2, segmentWidth);
     }
-    u8g2->setMaxClipWindow(); // Reset clip window
+    u8g2->setMaxClipWindow();
 }
+
 void DialogBox::draw()
 {
-    if (!_active || !_lineBuffers)
+    if (!_active)
         return;
-    U8G2 *u8g2 = _renderer.getU8G2();
+    U8G2 *u8g2 = static_cast<U8G2*>(_renderer.getNativeDisplay());
     if (!u8g2)
         return;
 
-    DrawColorGuard colorGuard(*u8g2); // Save current color, restore on exit
+    uint8_t originalColor = u8g2->getDrawColor();
 
     u8g2->setDrawColor(1);
     u8g2->drawRBox(_boxX, _boxY, _boxW, _boxH, _cornerRadius);
@@ -674,9 +631,7 @@ void DialogBox::draw()
         int lineIndex = _topLineIndex + i;
         if (lineIndex >= 0 && lineIndex < _numActiveLines)
         {
-            // MODIFIED: Use new buffer access method
-            const char* currentLinePtr = &_lineBuffers[lineIndex * MAX_LINE_LENGTH];
-            drawFormattedLine(currentLinePtr, currentY, textClipRight);
+            drawFormattedLine(_lineBuffers[lineIndex], currentY, textClipRight);
             currentY += _lineHeight;
         }
     }
@@ -688,40 +643,41 @@ void DialogBox::draw()
     {
         drawTemporaryDots();
     }
+
+    u8g2->setDrawColor(originalColor);
 }
+
 bool DialogBox::isActive() const { return _active; }
 bool DialogBox::isTemporary() const { return _active && _isTemporary; }
+
 void DialogBox::close()
 {
-    debugPrint("DIALOG_BOX", "Closing.");
     _active = false;
     _isTemporary = false;
     _isAutoScrolling = false;
     _topLineIndex = 0;
+    _numActiveLines = 0;
     updateScrollability();
     _lastAutoScrollTime = 0;
-    
-    deallocateLineBuffers(); // MODIFIED: Free memory on close
 }
+
 void DialogBox::scrollUp(int lines)
 {
     if (!_active || !_canScrollUp)
         return;
-    debugPrint("DIALOG_BOX", "Scrolling Up (manual or programmatic).");
     _topLineIndex -= lines;
     _topLineIndex = std::max(0, _topLineIndex);
     updateScrollability();
     if (_isTemporary && _isAutoScrolling)
     {
         _isAutoScrolling = false;
-        debugPrint("DIALOG_BOX", "Manual scroll intervention, auto-scroll disabled.");
     }
 }
+
 void DialogBox::scrollDown(int lines)
 {
     if (!_active || !_canScrollDown)
         return;
-    debugPrint("DIALOG_BOX", "Scrolling Down (manual or programmatic).");
     _topLineIndex += lines;
     int maxTopIndex = (_numActiveLines > _visibleLines) ? (_numActiveLines - _visibleLines) : 0;
     _topLineIndex = std::min(std::max(0, maxTopIndex), _topLineIndex);
@@ -729,8 +685,8 @@ void DialogBox::scrollDown(int lines)
     if (_isTemporary && _isAutoScrolling)
     {
         _isAutoScrolling = false;
-        debugPrint("DIALOG_BOX", "Manual scroll intervention, auto-scroll disabled.");
     }
 }
+
 bool DialogBox::isAtBottom() const { return !_canScrollDown; }
 bool DialogBox::isAtTop() const { return !_canScrollUp; }

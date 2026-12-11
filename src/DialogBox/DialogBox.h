@@ -2,6 +2,7 @@
 #define DIALOG_BOX_H
 #include <Arduino.h>
 #include <vector>
+#include "../GlobalMappings.h"
 #include "Renderer.h" // Needs Renderer reference
 #include <U8g2lib.h>  // Needs U8g2 pointer
 class DialogBox
@@ -36,25 +37,25 @@ public:
     void close();
 
     // Check if the dialog is currently active
-    bool isActive() const;
+    [[nodiscard]] bool isActive() const;
 
     // --- NEW: Check if the dialog is temporary ---
-    bool isTemporary() const;
+    [[nodiscard]] bool isTemporary() const;
 
     // Scroll control methods
     void scrollUp(int lines = 1);
     void scrollDown(int lines = 1);
-    bool isAtBottom() const;
-    bool isAtTop() const; // Added for completeness
+    [[nodiscard]] bool isAtBottom() const;
+    [[nodiscard]] bool isAtTop() const; // Added for completeness
 private:
     Renderer &_renderer;
-    // --- MODIFIED: From fixed char arrays to a dynamically allocated buffer ---
+    // --- Stack-allocated line buffer (no heap fragmentation) ---
     static const int MAX_DIALOG_LINES = 15;
-    static const int MAX_LINE_LENGTH = 40; // Includes null terminator
-    char* _lineBuffers = nullptr; // Pointer for dynamic allocation
+    static const int MAX_LINE_LENGTH = 64; // Increased to accommodate <b> tags
+    char _lineBuffers[MAX_DIALOG_LINES][MAX_LINE_LENGTH];
     int _numActiveLines = 0;
-    int _lineCapacity = 0; // To track if buffer is allocated
-    // --- END MODIFIED ---
+    int _lineCapacity = MAX_DIALOG_LINES; // Always MAX_DIALOG_LINES with static array
+    // --- END ---
 
     int _topLineIndex = 0;
     int _visibleLines = 0;
@@ -73,7 +74,7 @@ private:
     int _scrollbarH = 0;
 
     // Configuration
-    const uint8_t *_font = u8g2_font_5x7_tf;
+    const uint8_t *_font = FONT_MEDIUM;
     int _padding = 4;
     int _scrollbarWidth = 2;
     int _cornerRadius = 3;
@@ -104,12 +105,10 @@ private:
     void drawScrollbar();
     void drawScrollArrows();
     void drawTemporaryDots();
-    void processAndAddLine(const String &textLine); // Still takes String for ease of splitting, internal storage is char[]
+    void processAndAddLine(const char* textLine);
+    void parseAndAppend(const char* text);
     void _setInitialContent(const char *text);
     void drawFormattedLine(const char *lineStr, int yPos, int clipRightX);
-
-    // --- NEW: Dynamic buffer management ---
-    void allocateLineBuffers();
-    void deallocateLineBuffers();
+    int getFormattedStrWidth(const char* str);
 };
 #endif // DIALOG_BOX_H

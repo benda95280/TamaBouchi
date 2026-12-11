@@ -5,8 +5,7 @@
 #include <vector>
 #include <memory> 
 #include "../../Graphics.h" 
-#include "IconInfo.h" // Include IconInfo.h (which now contains IconAction enum)
-#include "espasyncbutton.hpp" 
+#include "IconInfo.h" 
 
 // Forward declarations
 class Renderer;
@@ -39,7 +38,10 @@ public:
     };
 
 
+    IconMenuManager();
     IconMenuManager(Renderer& renderer, const GameStats& stats);
+
+    void init(Renderer& renderer, const GameStats& stats);
 
     void setupLayout(); 
     void resetSelection(); 
@@ -53,8 +55,8 @@ public:
 
 
 private:
-    Renderer& _renderer;
-    const GameStats& _gameStats; 
+    Renderer* _renderer;
+    const GameStats* _gameStats; 
 
     std::vector<IconInfo> _topIcons;
     std::vector<IconInfo> _bottomIcons;

@@ -1,131 +1,228 @@
 #include "DebugUtils.h"
 #include <SerialForwarder.h>
+#include <cstring>
+#include <algorithm> // For std::min
+#include <pgmspace.h>
 
-// External reference to the serial forwarder
 extern SerialForwarder* forwardedSerial_ptr;
 
-// External references to debug flags
-extern bool DEBUG_MASTER_ENABLE;
-extern bool DEBUG_ANIMATOR;
-extern bool DEBUG_GAME_STATS;
-extern bool DEBUG_DIALOG_BOX;
-extern bool DEBUG_PATH_GENERATOR;
-extern bool DEBUG_CHARACTER_MANAGER;
-extern bool DEBUG_SCENES;
-extern bool DEBUG_WIFI_MANAGER;
-extern bool DEBUG_BLUETOOTH;
-extern bool DEBUG_SLEEP_CONTROLLER;
-extern bool DEBUG_HARDWARE_INPUT;
-extern bool DEBUG_SYSTEM;
-extern bool DEBUG_EFFECTS_MANAGER;
-extern bool DEBUG_WEATHER;
-extern bool DEBUG_PARTICLE_SYSTEM;
-extern bool DEBUG_TASK;
-extern bool DEBUG_DEEP_SLEEP;
-extern bool DEBUG_U8G2_WEBSTREAM;
+uint32_t debugFlags = 0xFFFFFFFF;
 
+struct FeatureEntry {
+    const char* name;
+    DebugFeature feature;
+};
 
+static const FeatureEntry featureMap[] = {
+    {"MASTER",            DebugFeature::MASTER},
+    {"ALL",               DebugFeature::MASTER},
+    {"ANIMATOR",          DebugFeature::ANIMATOR},
+    {"GAME_STATS",        DebugFeature::GAME_STATS},
+    {"DIALOG_BOX",        DebugFeature::DIALOG_BOX},
+    {"PATH_GENERATOR",    DebugFeature::PATH_GENERATOR},
+    {"CHARACTER_MANAGER", DebugFeature::CHARACTER_MANAGER},
+    {"SCENES",            DebugFeature::SCENES},
+    {"WIFI_MANAGER",      DebugFeature::WIFI_MANAGER},
+    {"SLEEP_CONTROLLER",  DebugFeature::SLEEP_CONTROLLER},
+    {"HARDWARE_INPUT",    DebugFeature::HARDWARE_INPUT},
+    {"SYSTEM",            DebugFeature::SYSTEM},
+    {"EFFECTS_MANAGER",   DebugFeature::EFFECTS_MANAGER},
+    {"WEATHER",           DebugFeature::WEATHER},
+    {"PARTICLE_SYSTEM",   DebugFeature::PARTICLE_SYSTEM},
+    {"TASK",              DebugFeature::TASK},
+    {"DEEP_SLEEP",        DebugFeature::DEEP_SLEEP},
+    {"U8G2_WEBSTREAM",    DebugFeature::U8G2_WEBSTREAM},
+    {"STREAMER",          DebugFeature::U8G2_WEBSTREAM},
+    {"EDGE",              DebugFeature::EDGE},
+};
 
-// Check if debugging is enabled for a specific feature
-bool isDebugEnabled(const char* feature) {
-    if (!DEBUG_MASTER_ENABLE) return false;
-    
-    if (strcmp(feature, "ANIMATOR") == 0) return DEBUG_ANIMATOR;
-    if (strcmp(feature, "GAME_STATS") == 0) return DEBUG_GAME_STATS;
-    if (strcmp(feature, "DIALOG_BOX") == 0) return DEBUG_DIALOG_BOX;
-    if (strcmp(feature, "PATH_GENERATOR") == 0) return DEBUG_PATH_GENERATOR;
-    if (strcmp(feature, "CHARACTER_MANAGER") == 0) return DEBUG_CHARACTER_MANAGER;
-    if (strcmp(feature, "SCENES") == 0) return DEBUG_SCENES;
-    if (strcmp(feature, "WIFI_MANAGER") == 0) return DEBUG_WIFI_MANAGER;
-    if (strcmp(feature, "BLUETOOTH") == 0) return DEBUG_BLUETOOTH;
-    if (strcmp(feature, "SLEEP_CONTROLLER") == 0) return DEBUG_SLEEP_CONTROLLER;
-    if (strcmp(feature, "HARDWARE_INPUT") == 0) return DEBUG_HARDWARE_INPUT;
-    if (strcmp(feature, "SYSTEM") == 0) return DEBUG_SYSTEM;
-    if (strcmp(feature, "EFFECTS_MANAGER") == 0) return DEBUG_EFFECTS_MANAGER;
-    if (strcmp(feature, "WEATHER") == 0) return DEBUG_WEATHER;
-    if (strcmp(feature, "PARTICLE_SYSTEM") == 0) return DEBUG_PARTICLE_SYSTEM;
-    if (strcmp(feature, "MASTER") == 0) return DEBUG_MASTER_ENABLE;
-    if (strcmp(feature, "TASK") == 0) return DEBUG_TASK;
-    if (strcmp(feature, "DEEP_SLEEP") == 0) return DEBUG_DEEP_SLEEP;
-    if (strcmp(feature, "U8G2_WEBSTREAM") == 0) return DEBUG_U8G2_WEBSTREAM;
+static constexpr size_t featureMapSize = sizeof(featureMap) / sizeof(featureMap[0]);
 
-    return false; // Unknown feature
+static DebugFeature lookupFeature(const char* name) {
+    for (size_t i = 0; i < featureMapSize; ++i) {
+        if (strcmp(name, featureMap[i].name) == 0) return featureMap[i].feature;
+    }
+    return DebugFeature::COUNT;
 }
 
-// Debug print function - only prints if debugging is enabled for the feature
-void debugPrint(const char* feature, const char* message) {
+bool isDebugEnabled(const char* feature) {
+    DebugFeature f = lookupFeature(feature);
+    if (f == DebugFeature::COUNT) return false;
+    return isDebugEnabled(f);
+}
+
+// Internal helper to guarantee clean \r\n line endings without double-newlines or buffer overruns
+static void enforceLineEndingAndSend(char* buffer, int len, size_t maxCapacity) {
+    if (len <= 0 || forwardedSerial_ptr == nullptr) return;
+
+    // Check if buffer already ends in \r\n, \n, or nothing
+    if (len >= 2 && buffer[len - 2] == '\r' && buffer[len - 1] == '\n') {
+        // Already perfectly terminated
+    } else if (len >= 1 && buffer[len - 1] == '\n') {
+        // Ends in \n only, replace with \r\n safely if space permits
+        if (len + 1 < (int)maxCapacity) {
+            buffer[len - 1] = '\r';
+            buffer[len] = '\n';
+            len++;
+            buffer[len] = '\0';
+        }
+    } else {
+        // Missing newline completely, append \r\n safely
+        if (len + 2 < (int)maxCapacity) {
+            buffer[len++] = '\r';
+            buffer[len++] = '\n';
+            buffer[len] = '\0';
+        }
+    }
+    forwardedSerial_ptr->write((const uint8_t*)buffer, len);
+}
+
+void debugPrint(DebugFeature feature, const char* message) {
     if (isDebugEnabled(feature) && forwardedSerial_ptr != nullptr) {
-        forwardedSerial_ptr->printf("[DEBUG:%s] %s\n", feature, message);
+        const char* featName = "UNKNOWN";
+        for (size_t i = 0; i < featureMapSize; ++i) {
+            if (featureMap[i].feature == feature) {
+                featName = featureMap[i].name;
+                break;
+            }
+        }
+        
+        // Assemble FULL string before calling write() to prevent interleaving
+        char fullMsg[512];
+        int len = snprintf(fullMsg, sizeof(fullMsg) - 3, "[DEBUG:%s] %s", featName, message ? message : "");
+        enforceLineEndingAndSend(fullMsg, len, sizeof(fullMsg));
     }
 }
 
-// Debug printf function - only prints if debugging is enabled for the feature
-void debugPrintf(const char* feature, const char* format, ...) {
+void debugPrintf(DebugFeature feature, const char* format, ...) {
     if (isDebugEnabled(feature) && forwardedSerial_ptr != nullptr) {
-        char buffer[256]; // Buffer for the formatted message
+        const char* featName = "UNKNOWN";
+        for (size_t i = 0; i < featureMapSize; ++i) {
+            if (featureMap[i].feature == feature) {
+                featName = featureMap[i].name;
+                break;
+            }
+        }
         
-        // Format the message with variable arguments
+        char fullMsg[512];
+
+        // 1. Write the prefix first (reserving space for \r\n)
+        int prefixLen = snprintf(fullMsg, sizeof(fullMsg) - 3, "[DEBUG:%s] ", featName);
+
+        // 2. Append the variadic arguments directly into the remaining space
         va_list args;
         va_start(args, format);
-        vsnprintf(buffer, sizeof(buffer), format, args);
+        int len = prefixLen;
+        if (prefixLen > 0 && prefixLen < (int)sizeof(fullMsg) - 3) {
+            len += vsnprintf(fullMsg + prefixLen, sizeof(fullMsg) - prefixLen - 3, format, args);
+        }
         va_end(args);
         
-        // Print the formatted message with the feature prefix
-        forwardedSerial_ptr->printf("[DEBUG:%s] %s", feature, buffer);
+        enforceLineEndingAndSend(fullMsg, len, sizeof(fullMsg));
     }
 }
 
-// Function to set debug flag for a specific feature
+void debugPrint_P(DebugFeature feature, const char* pgmMessage) {
+    if (isDebugEnabled(feature) && forwardedSerial_ptr != nullptr) {
+        const char* featName = "UNKNOWN";
+        for (size_t i = 0; i < featureMapSize; ++i) {
+            if (featureMap[i].feature == feature) {
+                featName = featureMap[i].name;
+                break;
+            }
+        }
+        
+        // Assemble FULL string before calling write() to prevent interleaving
+        char fullMsg[512];
+        int prefixLen = snprintf(fullMsg, sizeof(fullMsg) - 3, "[DEBUG:%s] ", featName);
+        
+        // Copy PROGMEM string to RAM buffer
+        int i = 0;
+        while (i < (int)sizeof(fullMsg) - prefixLen - 4) {
+            char c = pgm_read_byte(&pgmMessage[i]);
+            if (c == '\0') break;
+            fullMsg[prefixLen + i] = c;
+            i++;
+        }
+        int len = prefixLen + i;
+        fullMsg[len] = '\0';
+        
+        enforceLineEndingAndSend(fullMsg, len, sizeof(fullMsg));
+    }
+}
+
+void debugPrintf_P(DebugFeature feature, const char* pgmFormat, ...) {
+    if (isDebugEnabled(feature) && forwardedSerial_ptr != nullptr) {
+        const char* featName = "UNKNOWN";
+        for (size_t i = 0; i < featureMapSize; ++i) {
+            if (featureMap[i].feature == feature) {
+                featName = featureMap[i].name;
+                break;
+            }
+        }
+        
+        char fullMsg[512];
+
+        // 1. Write the prefix first
+        int prefixLen = snprintf(fullMsg, sizeof(fullMsg) - 3, "[DEBUG:%s] ", featName);
+
+        // 2. Copy PROGMEM format string to RAM buffer
+        char formatBuf[256];
+        int fmtLen = 0;
+        while (fmtLen < (int)sizeof(formatBuf) - 1) {
+            char c = pgm_read_byte(&pgmFormat[fmtLen]);
+            if (c == '\0') break;
+            formatBuf[fmtLen++] = c;
+        }
+        formatBuf[fmtLen] = '\0';
+
+        // 3. Append the variadic arguments directly into the remaining space
+        va_list args;
+        va_start(args, pgmFormat);
+        int len = prefixLen;
+        if (prefixLen > 0 && prefixLen < (int)sizeof(fullMsg) - 3) {
+            len += vsnprintf(fullMsg + prefixLen, sizeof(fullMsg) - prefixLen - 3, formatBuf, args);
+        }
+        va_end(args);
+        
+        enforceLineEndingAndSend(fullMsg, len, sizeof(fullMsg));
+    }
+}
+
 bool setDebugFlag(const char* feature, bool value) {
-    if (strcmp(feature, "MASTER") == 0 || strcmp(feature, "ALL") == 0) {
-        DEBUG_MASTER_ENABLE = value;
-        return true;
+    DebugFeature f = lookupFeature(feature);
+    if (f == DebugFeature::COUNT) return false;
+    if (value) {
+        debugFlags |= (1UL << static_cast<uint8_t>(f));
+    } else {
+        debugFlags &= ~(1UL << static_cast<uint8_t>(f));
     }
-    else if (strcmp(feature, "ANIMATOR") == 0) { DEBUG_ANIMATOR = value; return true; }
-    else if (strcmp(feature, "GAME_STATS") == 0) { DEBUG_GAME_STATS = value; return true; }
-    else if (strcmp(feature, "DIALOG_BOX") == 0) { DEBUG_DIALOG_BOX = value; return true; }
-    else if (strcmp(feature, "PATH_GENERATOR") == 0) { DEBUG_PATH_GENERATOR = value; return true; }
-    else if (strcmp(feature, "CHARACTER_MANAGER") == 0) { DEBUG_CHARACTER_MANAGER = value; return true; }
-    else if (strcmp(feature, "SCENES") == 0) { DEBUG_SCENES = value; return true; }
-    else if (strcmp(feature, "WIFI_MANAGER") == 0) { DEBUG_WIFI_MANAGER = value; return true; }
-    else if (strcmp(feature, "BLUETOOTH") == 0) { DEBUG_BLUETOOTH = value; return true; }
-    else if (strcmp(feature, "SLEEP_CONTROLLER") == 0) { DEBUG_SLEEP_CONTROLLER = value; return true; }
-    else if (strcmp(feature, "HARDWARE_INPUT") == 0) { DEBUG_HARDWARE_INPUT = value; return true; }
-    else if (strcmp(feature, "SYSTEM") == 0) { DEBUG_SYSTEM = value; return true; }
-    else if (strcmp(feature, "EFFECTS_MANAGER") == 0) { DEBUG_EFFECTS_MANAGER = value; return true; }
-    else if (strcmp(feature, "WEATHER") == 0) { DEBUG_WEATHER = value; return true; }
-    else if (strcmp(feature, "PARTICLE_SYSTEM") == 0) { DEBUG_PARTICLE_SYSTEM = value; return true; }
-    else if (strcmp(feature, "TASK") == 0) { DEBUG_TASK = value; return true; }
-    else if (strcmp(feature, "DEEP_SLEEP") == 0) { DEBUG_DEEP_SLEEP = value; return true; }
-    else if (strcmp(feature, "U8G2_WEBSTREAM") == 0) { DEBUG_U8G2_WEBSTREAM = value; return true; }
-
-    
-
-    
-    return false; // Unknown feature
+    return true;
 }
 
-// Function to get the current debug configuration as a string
-String getDebugConfig() {
-    String config = "Debug Configuration:\n";
-    config += "MASTER: " + String(DEBUG_MASTER_ENABLE ? "ON" : "OFF") + "\n";
-    config += "ANIMATOR: " + String(DEBUG_ANIMATOR ? "ON" : "OFF") + "\n";
-    config += "GAME_STATS: " + String(DEBUG_GAME_STATS ? "ON" : "OFF") + "\n";
-    config += "DIALOG_BOX: " + String(DEBUG_DIALOG_BOX ? "ON" : "OFF") + "\n";
-    config += "PATH_GENERATOR: " + String(DEBUG_PATH_GENERATOR ? "ON" : "OFF") + "\n";
-    config += "CHARACTER_MANAGER: " + String(DEBUG_CHARACTER_MANAGER ? "ON" : "OFF") + "\n";
-    config += "SCENES: " + String(DEBUG_SCENES ? "ON" : "OFF") + "\n";
-    config += "WIFI_MANAGER: " + String(DEBUG_WIFI_MANAGER ? "ON" : "OFF") + "\n";
-    config += "BLUETOOTH: " + String(DEBUG_BLUETOOTH ? "ON" : "OFF") + "\n";
-    config += "SLEEP_CONTROLLER: " + String(DEBUG_SLEEP_CONTROLLER ? "ON" : "OFF") + "\n";
-    config += "HARDWARE_INPUT: " + String(DEBUG_HARDWARE_INPUT ? "ON" : "OFF") + "\n";
-    config += "SYSTEM: " + String(DEBUG_SYSTEM ? "ON" : "OFF") + "\n";
-    config += "EFFECTS_MANAGER: " + String(DEBUG_EFFECTS_MANAGER ? "ON" : "OFF") + "\n";
-    config += "WEATHER: " + String(DEBUG_WEATHER ? "ON" : "OFF") + "\n";
-    config += "PARTICLE_SYSTEM: " + String(DEBUG_PARTICLE_SYSTEM ? "ON" : "OFF") + "\n";
-    config += "TASK: " + String(DEBUG_TASK ? "ON" : "OFF") + "\n";
-    config += "DEEP_SLEEP: " + String(DEBUG_DEEP_SLEEP ? "ON" : "OFF") + "\n";
-    config += "U8G2_WEBSTREAM: " + String(DEBUG_U8G2_WEBSTREAM ? "ON" : "OFF") + "\n";
+void printDebugConfig(Print& p) {
+    p.println("Debug Configuration:");
+    for (size_t i = 0; i < featureMapSize; ++i) {
+        if (strcmp(featureMap[i].name, "ALL") == 0) continue;
+        bool on = (debugFlags & (1UL << static_cast<uint8_t>(featureMap[i].feature))) != 0;
+        p.print(featureMap[i].name);
+        p.print(": ");
+        p.println(on ? "ON" : "OFF");
+    }
+}
 
-    return config;
+void logSystemError(const char* severity, DebugFeature feature, const char* message, const char* file, int line) {
+    const char* featName = "UNKNOWN";
+    for (size_t i = 0; i < featureMapSize; ++i) {
+        if (featureMap[i].feature == feature) {
+            featName = featureMap[i].name;
+            break;
+        }
+    }
+    
+    char fullMsg[512];
+    int len = snprintf(fullMsg, sizeof(fullMsg) - 3, "[%s][Feature:%s] %s (%s:%d)\r\n  Free Heap: %u bytes, Min: %u bytes", 
+        severity, featName, message, file, line, ESP.getFreeHeap(), ESP.getMinFreeHeap());
+        
+    enforceLineEndingAndSend(fullMsg, len, sizeof(fullMsg));
 }

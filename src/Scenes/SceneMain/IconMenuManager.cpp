@@ -1,9 +1,8 @@
-// --- START OF FILE src/SceneMain/IconMenuManager.cpp ---
-#include "IconMenuManager.h" // Include own header (which defines IconAction via IconInfo.h)
-#include "IconInfo.h"        // Include IconInfo struct definition
+#include "IconMenuManager.h" 
+#include "IconInfo.h"        
 #include "../../DebugUtils.h"
-
-IconInfo::IconInfo() : bitmap(nullptr), action(IconAction::NONE), x(-1), y(-1) {}
+#include "../../Helper/AssetDrawer.h"
+#include "../../Helper/GeneratedAssets.h" // <<< ADDED THIS
 
 #include "Renderer.h"
 #include "GameStats.h"
@@ -13,21 +12,40 @@ IconInfo::IconInfo() : bitmap(nullptr), action(IconAction::NONE), x(-1), y(-1) {
 #include <vector> 
 #include "SerialForwarder.h"
 
+// Define our 8x8 UI icons properly (1bpp) so they don't use the massive 32x32 RLE action sprites
+static const GraphicAssetData Asset_UI_Stats(icon_stats, 8, 8, ONE_BPP);
+static const GraphicAssetData Asset_UI_Params(icon_parameters, 8, 8, ONE_BPP);
+static const GraphicAssetData Asset_UI_Actions(icon_actions, 8, 8, ONE_BPP);
+static const GraphicAssetData Asset_UI_Sleep(icon_placeholder_4, 8, 8, ONE_BPP);
+static const GraphicAssetData Asset_UI_Dummy1(icon_placeholder_1, 8, 8, ONE_BPP);
+static const GraphicAssetData Asset_UI_Dummy2(icon_placeholder_2, 8, 8, ONE_BPP);
 
 extern SerialForwarder* forwardedSerial_ptr; 
 
-IconMenuManager::IconMenuManager(Renderer& renderer, const GameStats& stats) :
-    _renderer(renderer),
-    _gameStats(stats),
+IconMenuManager::IconMenuManager() :
+    _renderer(nullptr),
+    _gameStats(nullptr),
     _selectedRow(ROW_NONE),
     _selectedIconIndex(-1),
     _selectionTimeoutCounter(0)
 {}
 
-void IconMenuManager::setupLayout() {
-    int screenWidth = _renderer.getWidth();
+IconMenuManager::IconMenuManager(Renderer& renderer, const GameStats& stats) :
+    IconMenuManager()
+{
+    init(renderer, stats);
+}
 
-    debugPrintf("SCENES", "IconMenuManager: Setting up layout for age %u...", _gameStats.age);
+void IconMenuManager::init(Renderer& renderer, const GameStats& stats) {
+    _renderer = &renderer;
+    _gameStats = &stats;
+}
+
+void IconMenuManager::setupLayout() {
+    if (!_renderer || !_gameStats) return;
+    int screenWidth = _renderer->getWidth();
+
+    debugPrintf(DebugFeature::SCENES, "IconMenuManager: Setting up layout for age %u...\r\n", _gameStats->age);
     _topIcons.clear();
     _bottomIcons.clear();
 
@@ -45,33 +63,33 @@ void IconMenuManager::setupLayout() {
     IconAction action6 = IconAction::ACTION_ICON6;
 
 
-    if (_gameStats.age == 0) {
-        _topIcons.push_back(IconInfo(icon_stats, statsAction, ICON_SPACING, iconRelativeY));
-        _topIcons.push_back(IconInfo(icon_parameters, paramsAction, screenWidth - ICON_WIDTH - ICON_SPACING, iconRelativeY));
-        _bottomIcons.push_back(IconInfo(icon_actions, actionsAction, ICON_SPACING, iconRelativeY));
+    if (_gameStats->age == 0) {
+        _topIcons.push_back(IconInfo(&Asset_UI_Stats, statsAction, ICON_SPACING, iconRelativeY));
+        _topIcons.push_back(IconInfo(&Asset_UI_Params, paramsAction, screenWidth - ICON_WIDTH - ICON_SPACING, iconRelativeY));
+        _bottomIcons.push_back(IconInfo(&Asset_UI_Actions, actionsAction, ICON_SPACING, iconRelativeY));
         int sleepIconX = ICON_SPACING + ICON_WIDTH + ICON_SPACING;
-        _bottomIcons.push_back(IconInfo(icon_placeholder_4, sleepAction, sleepIconX, iconRelativeY));
+        _bottomIcons.push_back(IconInfo(&Asset_UI_Sleep, sleepAction, sleepIconX, iconRelativeY));
 
     } else {
         std::vector<IconInfo> tempTop;
         std::vector<IconInfo> tempBottom;
 
-        if (_gameStats.age == 1) {
-            tempTop.push_back(IconInfo(icon_placeholder_1, action1));
-            tempTop.push_back(IconInfo(icon_placeholder_2, action2));
-            tempTop.push_back(IconInfo(icon_placeholder_3, action3));
-            tempBottom.push_back(IconInfo(icon_stats, statsAction));
-            tempBottom.push_back(IconInfo(icon_parameters, paramsAction));
-            tempBottom.push_back(IconInfo(icon_placeholder_4, sleepAction)); 
+        if (_gameStats->age == 1) {
+            tempTop.push_back(IconInfo(&Asset_UI_Actions, action1));
+            tempTop.push_back(IconInfo(&Asset_UI_Params, action2));
+            tempTop.push_back(IconInfo(&Asset_UI_Sleep, action3));
+            tempBottom.push_back(IconInfo(&Asset_UI_Stats, statsAction));
+            tempBottom.push_back(IconInfo(&Asset_UI_Params, paramsAction));
+            tempBottom.push_back(IconInfo(&Asset_UI_Sleep, sleepAction)); 
         } else { // Age 2+
-            tempTop.push_back(IconInfo(icon_placeholder_1, action1));
-            tempTop.push_back(IconInfo(icon_placeholder_2, action2));
-            tempTop.push_back(IconInfo(icon_placeholder_3, action3));
-            tempBottom.push_back(IconInfo(icon_stats, statsAction));
-            tempBottom.push_back(IconInfo(icon_parameters, paramsAction));
-            tempBottom.push_back(IconInfo(icon_placeholder_4, sleepAction)); 
-            tempBottom.push_back(IconInfo(icon_placeholder_5, action5));
-            tempBottom.push_back(IconInfo(icon_placeholder_6, action6));
+            tempTop.push_back(IconInfo(&Asset_UI_Actions, action1));
+            tempTop.push_back(IconInfo(&Asset_UI_Params, action2));
+            tempTop.push_back(IconInfo(&Asset_UI_Sleep, action3));
+            tempBottom.push_back(IconInfo(&Asset_UI_Stats, statsAction));
+            tempBottom.push_back(IconInfo(&Asset_UI_Params, paramsAction));
+            tempBottom.push_back(IconInfo(&Asset_UI_Sleep, sleepAction)); 
+            tempBottom.push_back(IconInfo(&Asset_UI_Dummy1, action5));
+            tempBottom.push_back(IconInfo(&Asset_UI_Dummy2, action6));
         }
 
         if (!tempTop.empty()) {
@@ -79,7 +97,7 @@ void IconMenuManager::setupLayout() {
             int startTopX = (screenWidth - totalTopWidth) / 2;
             int currentTopX = startTopX;
             for (const auto& icon : tempTop) {
-                _topIcons.push_back(IconInfo(icon.bitmap, icon.action, currentTopX, iconRelativeY));
+                _topIcons.push_back(IconInfo(icon.asset, icon.action, currentTopX, iconRelativeY));
                 currentTopX += ICON_WIDTH + ICON_SPACING;
             }
         }
@@ -89,7 +107,7 @@ void IconMenuManager::setupLayout() {
              int startBottomX = (screenWidth - totalBottomWidth) / 2;
              int currentBottomX = startBottomX;
              for (const auto& icon : tempBottom) {
-                 _bottomIcons.push_back(IconInfo(icon.bitmap, icon.action, currentBottomX, iconRelativeY));
+                 _bottomIcons.push_back(IconInfo(icon.asset, icon.action, currentBottomX, iconRelativeY));
                  currentBottomX += ICON_WIDTH + ICON_SPACING;
              }
         }
@@ -109,12 +127,13 @@ void IconMenuManager::update() {
             _selectedRow = ROW_NONE;
             _selectedIconIndex = -1;
             _selectionTimeoutCounter = 0;
-            debugPrint("SCENES", "IconMenuManager: Selection timed out.");
+            debugPrint(DebugFeature::SCENES, "IconMenuManager: Selection timed out.");
         }
     }
 }
 
 void IconMenuManager::drawRow(MenuRowType rowType, int menuBaseScreenY) {
+    if (!_renderer) return;
     const std::vector<IconInfo>* iconsToDraw = nullptr;
     if (rowType == ROW_TOP) {
         iconsToDraw = &_topIcons;
@@ -127,7 +146,11 @@ void IconMenuManager::drawRow(MenuRowType rowType, int menuBaseScreenY) {
     if (!iconsToDraw) return;
 
     for (const auto& icon : *iconsToDraw) {
-        drawIcon(icon.x, menuBaseScreenY + icon.y, icon.bitmap);
+        if (icon.asset) {
+            // Subtract getYOffset() to prevent double Y-offset application in AssetDrawer
+            int relativeMenuY = menuBaseScreenY - _renderer->getYOffset();
+            AssetDrawer::draw(*_renderer, icon.x, relativeMenuY + icon.y, *icon.asset);
+        }
     }
 
     if (_selectedRow == rowType && _selectedIconIndex >=0 && _selectedIconIndex < (int)iconsToDraw->size()) {
@@ -143,7 +166,7 @@ IconAction IconMenuManager::handleInput(MenuInputKey key) {
     bool selectionJustActivated = (_selectedRow == ROW_NONE);
     if (selectionJustActivated && (key == MenuInputKey::LEFT || key == MenuInputKey::RIGHT || key == MenuInputKey::SELECT)) {
         selectDefaultIcon(); 
-         debugPrintf("SCENES", "IconMenuManager: Input activated menu. Row: %d, Idx: %d", _selectedRow, _selectedIconIndex);
+         debugPrintf(DebugFeature::SCENES, "IconMenuManager: Input activated menu. Row: %d, Idx: %d\r\n", _selectedRow, _selectedIconIndex);
     } else if (_selectedRow != ROW_NONE) { 
         switch (key) {
             case MenuInputKey::LEFT:
@@ -188,9 +211,9 @@ IconAction IconMenuManager::handleInput(MenuInputKey key) {
                     if (currentIconsPtr) { 
                         const auto& icon = (*currentIconsPtr)[_selectedIconIndex]; 
                         triggeredAction = icon.action; 
-                        debugPrintf("SCENES", "IconMenuManager: Icon selected, returning action %d", (int)triggeredAction); 
+                        debugPrintf(DebugFeature::SCENES, "IconMenuManager: Icon selected, returning action %d\r\n", (int)triggeredAction); 
                     } else { 
-                        debugPrintf("SCENES", "IconMenuManager: Select pressed but no valid icon selected (Row: %d, Idx: %d).", _selectedRow, _selectedIconIndex); 
+                        debugPrintf(DebugFeature::SCENES, "IconMenuManager: Select pressed but no valid icon selected (Row: %d, Idx: %d).\r\n", _selectedRow, _selectedIconIndex); 
                         triggeredAction = IconAction::NONE; 
                     }
                 } break;
@@ -202,25 +225,15 @@ IconAction IconMenuManager::handleInput(MenuInputKey key) {
     return triggeredAction;
 }
 
-void IconMenuManager::drawIcon(int screenX, int screenY, const unsigned char* bitmap) { 
-    if (screenX >= -ICON_WIDTH && screenX < _renderer.getWidth() && 
-        screenY >= -ICON_HEIGHT && screenY < _renderer.getHeight() && 
-        bitmap != nullptr) { 
-        U8G2* u8g2 = _renderer.getU8G2(); 
-        if (u8g2) { 
-            u8g2->drawXBMP(_renderer.getXOffset() + screenX, _renderer.getYOffset() + screenY, ICON_WIDTH, ICON_HEIGHT, bitmap); 
-        } 
-    }
-}
-
 void IconMenuManager::drawSelectionBoxForIcon(const IconInfo& icon, int menuBaseScreenY) { 
+    if (!_renderer) return;
     int iconScreenX = icon.x;
     int iconScreenY = menuBaseScreenY + icon.y; 
 
     if (iconScreenX != -1 && iconScreenY != -1) { 
         int selectorX = iconScreenX - (SELECTOR_SIZE - ICON_WIDTH) / 2; 
         int selectorY = iconScreenY - (SELECTOR_SIZE - ICON_HEIGHT) / 2; 
-        _renderer.drawRectangle(selectorX, selectorY, SELECTOR_SIZE, SELECTOR_SIZE); 
+        _renderer->drawRectangle(selectorX, selectorY, SELECTOR_SIZE, SELECTOR_SIZE); 
     }
 }
 
@@ -233,4 +246,3 @@ void IconMenuManager::selectDefaultIcon() {
     else if (!_bottomIcons.empty()) { _selectedRow = ROW_BOTTOM; _selectedIconIndex = 0; }
     else { _selectedRow = ROW_NONE; _selectedIconIndex = -1; }
 }
-// --- END OF FILE src/SceneMain/IconMenuManager.cpp ---

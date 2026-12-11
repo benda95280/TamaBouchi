@@ -1,313 +1,120 @@
 #include "SerialForwarder.h"
 #include <HardwareSerial.h> 
-#include <stdarg.h>
-#include <stdio.h>   
-#include <string.h>  
+#include <MycilaWebSerial.h>
 
-// Fixed warning message and buffer capacity
-static const char* WEB_SERIAL_WARNING_MSG = "WebSerial buffer full, messages might be lost!\n";
-static const size_t WEB_SERIAL_BUFFER_CAPACITY = 1024; // Matches _webSerialBuffer array size
-
-// Note: MAKE_BUFFER_RETRY_DELAY_MS is in the .h file as static const
-
-SerialForwarder::SerialForwarder(WebSerial* webSerial, HardwareSerial* hwSerial /*= nullptr*/)
+SerialForwarder::SerialForwarder(WebSerial* webSerial, HardwareSerial* hwSerial) 
     : _hwSerial(hwSerial), 
       _webSerial(webSerial), 
-      _isValid(true), // Assume valid initially
+      _isValid(true), 
       _webSerialEnabled(true),
-      _webSerialBufferLen(0),
-      _pendingCriticalWarning(false),
-      _webSerialMakeBufferFailedRecently(false),
-      _lastMakeBufferFailTime(0) {
-    
-    // portMUX_INITIALIZER_UNLOCKED handles _bufferMux initialization
+      _activeClients(0),
+      _streamBuffer(nullptr),
+      _flushTaskHandle(nullptr)
+{
+    _mutex = xSemaphoreCreateMutex();
 
     if (!_webSerial) {
-        if (_hwSerial) {
-            _hwSerial->println("CRITICAL SerialForwarder_Config: WebSerial instance cannot be null!");
-        }
+        if (_hwSerial) _hwSerial->println("CRITICAL: WebSerial is null!");
         _isValid = false;
-        _webSerialEnabled = false; // Disable WebSerial operations if instance is null
+        _webSerialEnabled = false;
         return;
     }
-    
-    _webSerialWarningMsgLen = strlen(WEB_SERIAL_WARNING_MSG);
 
-    if (_webSerialWarningMsgLen > WEB_SERIAL_BUFFER_CAPACITY) {
-        if (_hwSerial) {
-            _hwSerial->println("CRITICAL SerialForwarder_Config: WebSerial warning message is larger than its buffer capacity!");
-        }
-        // Warning message won't fit, but system will continue. Sending this warning will effectively fail.
+    // Allocate resources ONCE to prevent heap fragmentation and lifecycle race conditions
+    _streamBuffer = xStreamBufferCreate(BUFFER_CAPACITY, 16);
+    if (_streamBuffer != NULL) {
+        xTaskCreatePinnedToCore(SerialForwarder::flushTask, "LogFlush", 3072, this, 1, &_flushTaskHandle, 0);
+    } else {
+        if (_hwSerial) _hwSerial->println("[WEB_SERIAL] OOM during buffer allocation!");
     }
 }
 
 SerialForwarder::~SerialForwarder() {
-    if (!_isValid || !_webSerial) return;
-
-    if (_webSerialEnabled) {
-        // Try to flush any remaining data, including a pending warning if possible
-        portENTER_CRITICAL(&_bufferMux);
-        if (_pendingCriticalWarning) {
-             if (_webSerialBufferLen + _webSerialWarningMsgLen <= WEB_SERIAL_BUFFER_CAPACITY) {
-                memcpy(_webSerialBuffer + _webSerialBufferLen, WEB_SERIAL_WARNING_MSG, _webSerialWarningMsgLen);
-                _webSerialBufferLen += _webSerialWarningMsgLen;
-                _pendingCriticalWarning = false; 
-            }
-            // If it doesn't fit, it's lost as this is the destructor
-        }
-        bool needsFlush = _webSerialBufferLen > 0;
-        portEXIT_CRITICAL(&_bufferMux);
-
-        if (needsFlush) {
-            flushWebSerial(); // This will handle the actual sending
-        }
+    // Only cleanup the Mutex. The task and stream buffer are meant to run indefinitely.
+    if (_mutex) {
+        vSemaphoreDelete(_mutex);
+        _mutex = nullptr;
     }
 }
 
-void SerialForwarder::appendToWebSerialBuffer(const char* data, size_t len) {
-    if (!_isValid || !_webSerial || !_webSerialEnabled || len == 0) {
-        return;
-    }
-
-    portENTER_CRITICAL(&_bufferMux);
-
-    bool initialPendingWarning = _pendingCriticalWarning;
-    size_t spaceNeededForWarning = initialPendingWarning ? _webSerialWarningMsgLen : 0;
-    bool canBufferWarningNow = (_webSerialBufferLen + spaceNeededForWarning <= WEB_SERIAL_BUFFER_CAPACITY);
-
-    if (initialPendingWarning && canBufferWarningNow) {
-        memcpy(_webSerialBuffer + _webSerialBufferLen, WEB_SERIAL_WARNING_MSG, _webSerialWarningMsgLen);
-        _webSerialBufferLen += _webSerialWarningMsgLen;
-        _pendingCriticalWarning = false; // Warning is now in buffer
-    }
-
-    bool dataFits = (_webSerialBufferLen + len <= WEB_SERIAL_BUFFER_CAPACITY);
-
-    if (dataFits) {
-        memcpy(_webSerialBuffer + _webSerialBufferLen, data, len);
-        _webSerialBufferLen += len;
-        portEXIT_CRITICAL(&_bufferMux);
-        return;
-    }
-
-    // Data does not fit, or initial warning didn't fit and now data doesn't fit
-    // Need to flush existing buffer content first
-    char localSendBuffer[WEB_SERIAL_BUFFER_CAPACITY];
-    size_t localSendLen = 0;
-
-    // Copy out what's currently in the buffer (which might include a just-added warning)
-    if (_webSerialBufferLen > 0) {
-        localSendLen = _webSerialBufferLen;
-        memcpy(localSendBuffer, _webSerialBuffer, _webSerialBufferLen);
-    }
-    _webSerialBufferLen = 0; // Reset internal buffer under lock
-
-    // Now, attempt to buffer the new data and any still-pending warning
-    bool newWarningBuffered = false;
-    if (initialPendingWarning && !_pendingCriticalWarning) {
-        // Warning was already buffered before this current 'data' was considered
-    } else if (initialPendingWarning) { // Warning was pending but couldn't be buffered with existing content
-        if (_webSerialWarningMsgLen <= WEB_SERIAL_BUFFER_CAPACITY) { // Can warning fit in an empty buffer?
-            memcpy(_webSerialBuffer, WEB_SERIAL_WARNING_MSG, _webSerialWarningMsgLen);
-            _webSerialBufferLen += _webSerialWarningMsgLen;
-            _pendingCriticalWarning = false; // Warning now buffered
-            newWarningBuffered = true;
-        } else {
-            // Warning is too big even for an empty buffer, remains pending
-        }
-    }
-
-    // Try to add the new data
-    if (_webSerialBufferLen + len <= WEB_SERIAL_BUFFER_CAPACITY) {
-        memcpy(_webSerialBuffer + _webSerialBufferLen, data, len);
-        _webSerialBufferLen += len;
-    } else {
-        // New data doesn't fit even after flushing and potentially adding warning.
-        // This means new data is lost.
-        if (_hwSerial && len > 0) {
-            char temp_log_msg[128];
-            snprintf(temp_log_msg, sizeof(temp_log_msg),
-                     "SerialForwarder: WebSerial discarding message (size %u). Buffer full or message too large for empty buffer (capacity %u).",
-                     (unsigned int)len, (unsigned int)WEB_SERIAL_BUFFER_CAPACITY);
-            _hwSerial->println(temp_log_msg);
-        }
-        if (!newWarningBuffered) { // If we didn't just buffer a warning for a *previous* loss
-            _pendingCriticalWarning = true; // Signal that the current data was lost
-        }
-    }
-
-    portEXIT_CRITICAL(&_bufferMux);
-
-    // Send the flushed content (outside critical section)
-    if (localSendLen > 0) {
-        AsyncWebSocketMessageBuffer* wsBuffer = nullptr;
-        bool triedMakeBuffer = false;
-        if (!_webSerialMakeBufferFailedRecently) {
-            wsBuffer = _webSerial->makeBuffer(localSendLen);
-            triedMakeBuffer = true;
-        }
-
-        if (wsBuffer) {
-            if (triedMakeBuffer) _webSerialMakeBufferFailedRecently = false;
-            memcpy(wsBuffer->get(), localSendBuffer, localSendLen);
-            _webSerial->send(wsBuffer);
-        } else {
-            if (triedMakeBuffer) {
-                if (_hwSerial) _hwSerial->println("SerialForwarder: WebSerial makeBuffer failed during append, falling back to direct write.");
-                _webSerialMakeBufferFailedRecently = true;
-                _lastMakeBufferFailTime = millis();
-            }
-            _webSerial->write((const uint8_t*)localSendBuffer, localSendLen);
-        }
-    }
+size_t SerialForwarder::write(uint8_t character) {
+    return write(&character, 1);
 }
 
+size_t SerialForwarder::write(const uint8_t *buffer, size_t size) {
+    // [FIX] Detect if we are inside a hardware interrupt/panic
+    // If we are in an ISR, we MUST NOT attempt to take the FreeRTOS Mutex.
+    // We also skip WebSerial buffering to minimize overhead and prevent further crashes.
+    if (xPortInIsrContext()) {
+        if (_hwSerial && _hwSerial->availableForWrite() >= size) {
+            _hwSerial->write(buffer, size);
+        }
+        return size; 
+    }
+
+    // <--- LOCK THE MUTEX --->
+    // This protects the HardwareSerial and the StreamBuffer from concurrent core crashes
+    if (_mutex) xSemaphoreTake(_mutex, portMAX_DELAY);
+
+    if (_hwSerial) _hwSerial->write(buffer, size);
+
+    if (!_isValid || !_webSerialEnabled || _activeClients == 0 || !_streamBuffer) {
+        if (_mutex) xSemaphoreGive(_mutex);
+        return size;
+    }
+
+    size_t bytesSent = xStreamBufferSend(_streamBuffer, buffer, size, pdMS_TO_TICKS(2));
+    if (bytesSent < size) {
+        _droppedBytes += (size - bytesSent);
+        if (_hwSerial) _hwSerial->print("!"); 
+    }
+
+    if (_flushTaskHandle) {
+        xTaskNotifyGive(_flushTaskHandle);
+    }
+
+    // <--- UNLOCK THE MUTEX --->
+    if (_mutex) xSemaphoreGive(_mutex);
+    return size;
+}
+
+void SerialForwarder::updateClientCount(int count) {
+    _activeClients = count;
+}
 
 void SerialForwarder::flushWebSerial() {
-    if (!_isValid || !_webSerial || !_webSerialEnabled) { 
-        return;
-    }
-
-    portENTER_CRITICAL(&_bufferMux);
-
-    if (_pendingCriticalWarning) {
-        if (_webSerialBufferLen + _webSerialWarningMsgLen <= WEB_SERIAL_BUFFER_CAPACITY) {
-            memcpy(_webSerialBuffer + _webSerialBufferLen, WEB_SERIAL_WARNING_MSG, _webSerialWarningMsgLen);
-            _webSerialBufferLen += _webSerialWarningMsgLen;
-            _pendingCriticalWarning = false;
-            if (_hwSerial) _hwSerial->println("SerialForwarder: Queued pending critical warning during flush.");
-        }
-        // If warning doesn't fit, it remains pending.
-    }
-
-    if (_webSerialBufferLen == 0) {
-        portEXIT_CRITICAL(&_bufferMux);
-        return; 
-    }
-
-    // Prepare data for sending:
-    char tempSendBuffer[WEB_SERIAL_BUFFER_CAPACITY]; 
-    size_t tempSendBufferLen = _webSerialBufferLen;
-    memcpy(tempSendBuffer, _webSerialBuffer, _webSerialBufferLen);
-    _webSerialBufferLen = 0; 
-    
-    portEXIT_CRITICAL(&_bufferMux); // Release lock BEFORE sending
-
-    // Actual sending logic (outside critical section)
-    AsyncWebSocketMessageBuffer* wsBuffer = nullptr;
-    bool triedMakeBuffer = false; 
-
-    if (_webSerialMakeBufferFailedRecently) {
-        if (millis() - _lastMakeBufferFailTime >= MAKE_BUFFER_RETRY_DELAY_MS) {
-            _webSerialMakeBufferFailedRecently = false; 
-        }
-    }
-    
-    if (!_webSerialMakeBufferFailedRecently) {
-        wsBuffer = _webSerial->makeBuffer(tempSendBufferLen);
-        triedMakeBuffer = true; 
-    }
-
-    if (wsBuffer) {
-        if (triedMakeBuffer) _webSerialMakeBufferFailedRecently = false; 
-        memcpy(wsBuffer->get(), tempSendBuffer, tempSendBufferLen);
-        _webSerial->send(wsBuffer); 
-    } else {
-        if (triedMakeBuffer) { 
-            if (_hwSerial) {
-                _hwSerial->println("SerialForwarder: WebSerial makeBuffer failed, falling back to direct write.");
-            }
-            _webSerialMakeBufferFailedRecently = true;
-            _lastMakeBufferFailTime = millis();
-        } else if (_hwSerial && _webSerialMakeBufferFailedRecently) {
-            // Intentionally skipped makeBuffer due to cooldown
-        }
-        _webSerial->write((const uint8_t*)tempSendBuffer, tempSendBufferLen); 
-    }
+    if (_flushTaskHandle) xTaskNotifyGive(_flushTaskHandle);
 }
 
-// --- Convenience Output Methods ---
-size_t SerialForwarder::print(const char* str) {
-    if (!_isValid) return 0;
-    size_t count = 0;
-    if (_hwSerial) {
-        count = _hwSerial->print(str); // Changed from println to print for consistency
-    }
-
-    if (_webSerial && _webSerialEnabled) {
-        size_t len = strlen(str);
-        if (len > 0) { 
-            appendToWebSerialBuffer(str, len);
-        }
-        if (!_hwSerial) count = len;
-    }
-    return count;
-}
-
-size_t SerialForwarder::println(const char* str) {
-    if (!_isValid) return 0;
-    size_t count = 0;
-    if (_hwSerial) {
-        count = _hwSerial->println(str); 
-    }
-
-    if (_webSerial && _webSerialEnabled) {
-        size_t len = strlen(str);
-        if (len > 0) {
-            appendToWebSerialBuffer(str, len);
-        }
-        appendToWebSerialBuffer("\n", 1); 
-        if (!_hwSerial) count = len + 1; 
-    }
-    return count;
-}
-
-size_t SerialForwarder::println() {
-    if (!_isValid) return 0;
-    size_t count = 0;
-    if (_hwSerial) {
-        count = _hwSerial->println();
-    }
-
-    if (_webSerial && _webSerialEnabled) {
-        appendToWebSerialBuffer("\n", 1);
-        if (!_hwSerial) count = 1;
-    }
-    return count;
-}
-
-size_t SerialForwarder::printf(const char *format, ...) {
-    if (!_isValid) return 0;
-
-    char temp_printf_buffer[256]; // Stack-allocated buffer
-    va_list arg;
-    va_start(arg, format);
-    int len_printf = vsnprintf(temp_printf_buffer, sizeof(temp_printf_buffer), format, arg);
-    va_end(arg);
-
-    size_t written_count = 0;
-    if (len_printf > 0) {
-        size_t actual_len_in_buffer = (size_t)len_printf;
-        if (actual_len_in_buffer >= sizeof(temp_printf_buffer)) { 
-            actual_len_in_buffer = sizeof(temp_printf_buffer) - 1; 
-        }
-        
-        if (_hwSerial) {
-            written_count = _hwSerial->write((const uint8_t*)temp_printf_buffer, actual_len_in_buffer);
-        }
-
-        if (_webSerial && _webSerialEnabled) {
-            appendToWebSerialBuffer(temp_printf_buffer, actual_len_in_buffer);
-            if (!_hwSerial) written_count = actual_len_in_buffer; 
-        }
-    }
-    return written_count;
-}
-
-// --- WebSerial Control ---
 void SerialForwarder::enableWebSerial(bool enable) {
-    if (!_isValid) return;
-    portENTER_CRITICAL(&_bufferMux);
     _webSerialEnabled = enable;
-    portEXIT_CRITICAL(&_bufferMux);
+    if (!enable && _streamBuffer) xStreamBufferReset(_streamBuffer);
+}
+
+// --- Background Task ---
+void SerialForwarder::flushTask(void* parameter) {
+    SerialForwarder* self = static_cast<SerialForwarder*>(parameter);
+    uint8_t batchBuffer[MAX_PACKET_SIZE];
+
+    while (true) {
+        // [FIX] Prevent pulling data out of the stream and losing it if we can't allocate memory to send it
+        if (ESP.getFreeHeap() < 15000) {
+             vTaskDelay(pdMS_TO_TICKS(100));
+             continue;
+        }
+
+        size_t totalBytes = xStreamBufferReceive(self->_streamBuffer, batchBuffer, MAX_PACKET_SIZE, portMAX_DELAY);
+
+        if (totalBytes > 0 && self->_webSerial && self->_webSerialEnabled) {
+            AsyncWebSocketMessageBuffer* wsBuffer = self->_webSerial->makeBuffer(totalBytes);
+            if (wsBuffer) {
+                memcpy(wsBuffer->get(), batchBuffer, totalBytes);
+                self->_webSerial->send(wsBuffer);
+                vTaskDelay(pdMS_TO_TICKS(totalBytes > 256 ? 60 : 20));
+            } else {
+                self->_allocFailures += 1;
+                vTaskDelay(pdMS_TO_TICKS(100));
+            }
+        }
+    }
 }

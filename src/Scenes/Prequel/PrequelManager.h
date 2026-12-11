@@ -3,14 +3,13 @@
 
 #include "GameStats.h"        
 #include "../../DebugUtils.h"   
-#include <String.h>           
 #include "../../System/GameContext.h" // <<< NEW INCLUDE
 
 class PrequelManager {
 public:
     PrequelManager(GameContext& context); // Takes GameContext
 
-    String getNextSceneNameAfterBootOrPrequel(); 
+    const char* getNextSceneNameAfterBootOrPrequel(); 
 
 private:
     GameContext& _context; // Store reference to GameContext

@@ -1,35 +1,49 @@
+/* =========================================================================
+ * STAGE 1: AWAKENING SPARK
+ * Goal: Collect enough Quanta (small dots) to fill the bottom energy bar.
+ * Avoid the Bad Quanta (wavy circles) which drain your energy on contact.
+ * 
+ * Controls:
+ * - Hold LEFT: Attract nearby Quanta towards the Spark.
+ * - Click RIGHT: Absorb Quanta overlapping the Spark to gain energy.
+ * - Click OK: Emit a Pulse (Costs Energy) to damage Bad Quanta and break clusters.
+ * ========================================================================= */
+
 #ifndef AWAKENING_SPARK_SCENE_H
 #define AWAKENING_SPARK_SCENE_H
 
-#include "Scene.h"
-#include "FastNoiseLite.h" 
-#include "../../DialogBox/DialogBox.h" 
-#include <memory> 
-#include <vector> 
-#include "../../ParticleSystem.h" 
-#include "../../Helper/EffectsManager.h" 
-#include "../../System/GameContext.h" 
-
+#include "PrequelSceneBase.h"
+#include "FastNoiseLite.h"
+#include <memory>
+#include <vector>
+#include "../../Helper/NoiseCache.h"
+#include "../../ParticleSystem.h"
+#include "../../Helper/EffectsManager.h"
+#include "GlobalMappings.h"
 // Forward Declarations
 class Renderer;
 
-class _1AwakeningSparkScene : public Scene {
+class _1AwakeningSparkScene : public PrequelSceneBase {
 public:
     _1AwakeningSparkScene();
     ~_1AwakeningSparkScene() override;
 
-    // This is a scene-specific init method, not an override of the base class.
-    void init(GameContext& context); 
-    void onEnter() override;
-    void onExit() override;
-    void update(unsigned long deltaTime) override;
-    void draw(Renderer& renderer) override; // Renderer& stays for drawing
-
-    DialogBox* getDialogBox() override { return _dialogBox.get(); }
+    void onSceneInit() override;
+    void onSceneEnter() override;
+    void onSceneExit() override;
+    void onSceneUpdate(unsigned long deltaTime) override;
+    void onSceneDraw(Renderer& renderer) override;
+    void registerSceneInputs() override;
+    
+    void onStageComplete() override;
 
 
 private:
     FastNoiseLite _noise;
+    static constexpr int NOISE_MAP_W = SCREEN_WIDTH / 2;
+    static constexpr int NOISE_MAP_H = SCREEN_HEIGHT / 2;
+    NoiseCache<NOISE_MAP_W, NOISE_MAP_H> _noiseCache;
+
     FastNoiseLite _pulseNoise;
     FastNoiseLite _badQuantaWaveNoise;
     float _noiseOffsetX = 0.0f;
@@ -61,6 +75,7 @@ private:
         float targetClusterOffsetX = 0; float targetClusterOffsetY = 0;
     };
     static const int MAX_QUANTA = 15;
+    static constexpr size_t MAX_POTENTIAL_CLUSTERS = (MAX_QUANTA * (MAX_QUANTA - 1)) / 2;
     Quanta _quantaPool[MAX_QUANTA];
     unsigned long _lastQuantaSpawnTime = 0;
     static const unsigned long QUANTA_SPAWN_INTERVAL_MS = 700; 
@@ -69,7 +84,7 @@ private:
     static constexpr float QUANTA_PULSE_MAX_ADDITIONAL_SIZE = 0.2f;
     static const unsigned long QUANTA_MIN_MOVE_INTERVAL_MS = 3000;
     static const unsigned long QUANTA_MAX_MOVE_INTERVAL_MS = 6000;
-    static constexpr float QUANTA_MAX_SPEED = 0.05f;
+    static constexpr float QUANTA_MAX_SPEED = 0.8f;
     static constexpr float ENERGY_PER_QUANTA_SIZE_1 = 1.5f; 
     static constexpr float ENERGY_PER_QUANTA_SIZE_2 = 2.5f; 
     static constexpr float CLUSTER_BONUS_MULTIPLIER = 0.40f; 
@@ -89,7 +104,7 @@ private:
     static constexpr float BAD_QUANTA_BASE_ATTRACT_STRENGTH = 0.25f;
     static constexpr float BAD_QUANTA_ENERGY_DRAIN = 15.0f; 
     static const unsigned long BAD_QUANTA_RANDOM_MOVE_INTERVAL_MS = 1500;
-    static constexpr float BAD_QUANTA_BASE_WANDER_SPEED = 0.15f;
+    static constexpr float BAD_QUANTA_BASE_WANDER_SPEED = 1.2f;
 
     int _nextClusterId = 0;
     static const unsigned long CLUSTER_STICK_TIME_MS = 1000;
@@ -100,16 +115,7 @@ private:
     unsigned long _attractStartTime = 0;
     static const unsigned long ATTRACT_MAX_DURATION_MS = 1500;
     static constexpr float ATTRACT_RADIUS = 30.0f;
-    static constexpr float ATTRACT_STRENGTH = 0.40f;
-
-    std::unique_ptr<DialogBox> _dialogBox;
-    bool _instructionsShown = false;
-
-    std::unique_ptr<ParticleSystem> _particleSystem;
-    std::unique_ptr<EffectsManager> _effectsManager; 
-
-    // Scene-specific context pointer
-    GameContext* _gameContext = nullptr;
+    static constexpr float ATTRACT_STRENGTH = 1.5f;
 
     void onButton1Press();
     void onButton1Release();
@@ -122,13 +128,12 @@ private:
     void checkQuantaCollection();
     void completeStage();
     void applyPulseToBackground();
-    bool handleDialogKeyPress(uint8_t keyCode);
 
     void spawnBadQuanta();
     void updateBadQuanta(unsigned long currentTime);
     void drawBadQuanta(Renderer& renderer);
-    void triggerScreenShake(); 
-    void triggerAbsorbEffect(float x, float y, int size); 
+    void triggerScreenShake();
+    void triggerAbsorbEffect(float x, float y, int size);
 };
 
 #endif // AWAKENING_SPARK_SCENE_H

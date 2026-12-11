@@ -1,14 +1,15 @@
 #ifndef WAKE_UP_INFO_H
 #define WAKE_UP_INFO_H
 
-#include <stdint.h> // For bool
+#include <stdint.h>
+#include "esp_sleep.h"
+#include "esp_system.h"
 
-// This struct holds information about a device wake-up event.
-// It's in its own header to be safely included by multiple system components
-// without creating circular header dependencies.
 struct WakeUpInfo {
     bool wasWakeUpFromDeepSleep = false;
     int sleepDurationMinutes = 0;
+    esp_sleep_wakeup_cause_t wakeCause = ESP_SLEEP_WAKEUP_UNDEFINED;
+    esp_reset_reason_t resetReason = ESP_RST_UNKNOWN;
 };
 
 #endif // WAKE_UP_INFO_H

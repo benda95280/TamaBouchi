@@ -1,30 +1,25 @@
 #ifndef SLEEPING_SCENE_H
 #define SLEEPING_SCENE_H
 
-#include "Scene.h"
-#include <memory> 
-#include "espasyncbutton.hpp" 
+#include "../BaseGameScene.h"
 #include "character/CharacterManager.h" 
 #include "../../ParticleSystem.h"      
-#include "../../DialogBox/DialogBox.h" 
-#include "../../System/GameContext.h" 
 
 // Forward Declarations
 class Renderer;
 
-class SleepingScene : public Scene {
+class SleepingScene : public BaseGameScene {
 public:
     SleepingScene();
     ~SleepingScene() override;
 
-    DialogBox* getDialogBox() override { return _dialogBox.get(); } 
+    void onSceneInit() override;
+    void onSceneEnter() override;
+    void onSceneExit() override;
+    void onSceneUpdate(unsigned long deltaTime) override;
+    void onSceneDraw(Renderer& renderer) override;
 
-    void init(GameContext& context); 
-    void onEnter() override;
-    void onExit() override;
-    void update(unsigned long deltaTime) override;
-    void draw(Renderer& renderer) override; 
-
+    void registerSceneInputs() override;
 private:
     enum class Phase { SLEEPING, WAKING_UP };
     Phase _currentPhase = Phase::SLEEPING;
@@ -45,12 +40,6 @@ private:
     static const int FATIGUE_BAR_PATTERN_SPACING = 4; 
     static const unsigned long WAKE_UP_ANIMATION_DURATION_MS = 1500;
     static constexpr float BAR_GRAVITY = 0.15f;
-
-
-    GameContext* _gameContext = nullptr;
-
-    std::unique_ptr<ParticleSystem> _particleSystem;
-    std::unique_ptr<DialogBox> _dialogBox;
 
     int _targetEggX = 0;
     int _targetEggY = 0;
@@ -77,7 +66,6 @@ private:
     void drawFatigueBar(Renderer& renderer);
     void attemptToWakeUp();
     void updateFatigueBarAnimation(unsigned long currentTime);
-    bool handleDialogKeyPress(uint8_t keyCode);
 
     void onWakeUpAttemptPress();
 };

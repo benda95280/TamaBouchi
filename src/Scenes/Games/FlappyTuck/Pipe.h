@@ -6,7 +6,7 @@
 
 class Pipe : public GameObject { // Inherit publicly
 public:
-    // Constructor still takes specific pipe properties
+    Pipe();
     Pipe(int initialX, int screenHeight, int initialGapY, int initialWidth, int initialGapHeight);
 
     // --- Override GameObject virtual methods ---
@@ -15,7 +15,7 @@ public:
     void update(int speed, unsigned long deltaTime) override;
     void draw(Renderer& renderer) override;
     bool isOffScreen() const override;
-    bool collidesWith(float birdX, float birdY, float birdRadius) const override;
+    bool collidesWith(const Geometry::Rect& birdRect) const override;
     int getX() const override;
     int getWidth() const override;
     GameObjectType getGameObjectType() const override { return GameObjectType::PIPE; } 
@@ -35,6 +35,9 @@ public:
     void setGapChanging(bool changing, float speed, int targetGap);
     void setFragile(bool fragile);
     void setHazards(bool top, bool bottom, int hazardH = 3);
+
+    // --- NEW: Spawn method for object pooling ---
+    void spawn(int newX, int newScreenHeight, int newGapY, int newWidth, int newGapHeight);
 
     // --- NEW: Public getters for FlappyTuckScene ---
     int getGapY() const { return gapY; }

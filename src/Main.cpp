@@ -1,31 +1,14 @@
 #include <Arduino.h>
+#include <Network.h>
+#include <vector>
+#include <string>
 
 #include "esp_sleep.h"
 #include "esp_timer.h"
-#include "esp_bt.h"
 #include <sys/time.h>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
-
-bool DEBUG_MASTER_ENABLE = true;
-bool DEBUG_ANIMATOR = true;
-bool DEBUG_GAME_STATS = true;
-bool DEBUG_DIALOG_BOX = true;
-bool DEBUG_PATH_GENERATOR = true;
-bool DEBUG_CHARACTER_MANAGER = true;
-bool DEBUG_SCENES = true;
-bool DEBUG_WIFI_MANAGER = true;
-bool DEBUG_BLUETOOTH = true;
-bool DEBUG_SLEEP_CONTROLLER = true;
-bool DEBUG_HARDWARE_INPUT = true;
-bool DEBUG_SYSTEM = true;
-bool DEBUG_EFFECTS_MANAGER = true;
-bool DEBUG_WEATHER = true;
-bool DEBUG_PARTICLE_SYSTEM = true;
-bool DEBUG_TASK = true;
-bool DEBUG_DEEP_SLEEP = true;
-bool DEBUG_U8G2_WEBSTREAM = true;
 
 #include "DebugUtils.h"
 
@@ -43,66 +26,62 @@ bool DEBUG_U8G2_WEBSTREAM = true;
 #include "Scenes/Games/GameScene.h"
 #include "Scenes/Games/FlappyTuck/FlappyTuckScene.h"
 #include "Scenes/ScenePlayMenu/PlayMenuScene.h"
+#include "Scenes/SceneEffectsTest/EffectsTestScene.h"
 #include "Scenes/Prequel/_0LanguageSelectScene.h"
 #include "Scenes/Prequel/_1AwakeningSparkScene.h"
 #include "Scenes/Prequel/_2CellularConglomerationScene.h"
 #include "Scenes/Prequel/_3JourneyWithinScene.h"
 #include "Scenes/Prequel/_4ShellWeavingScene.h"
 
+// Test
+#include "Scenes/SceneBenchmark/BenchmarkScene.h"
+
 
 #include "DialogBox/DialogBox.h"
+#include "Helper/EffectsManager.h"
+#include "Helper/FastDraw.h"
+#include "ParticleSystem.h"
 #include "System/DeepSleepController.h"
 #include "Scenes/Prequel/PrequelManager.h"
 #include "System/PeriodicTaskManager.h"
 #include "HardwareInputController.h"
 
-#include "DisplayConfig.h"
+#include "U8G2Renderer.h"
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include <Preferences.h>
-#include "espasyncbutton.hpp"
 #include "WiFiManager.h"
 #include <WiFi.h>
-#include "BluetoothManager.h"
 #include "SerialCommandHandler.h"
-#include <Bluepad32.h>
-#include "GEM_u8g2.h"
+#include "SimpleButton.h"
 #include "MycilaWebSerial.h"
 #include <SerialForwarder.h>
-#include "System/ScreenStreamer.h"
-
-
-#include "GameStats.h"
-#include "Weather/WeatherManager.h"
-#include "character/CharacterManager.h"
+#include "U8g2WebStreamer.h"
 #include "GlobalMappings.h"
 #include "Helper/PathGenerator.h"
-
+#include "HeapDiagnostics.h"
+#include "System/SystemCleanup.h"
+#include "System/ErrorHandler.h"
+#include "System/SafeAllocation.h"
+#include "System/HeapMonitor.h"
+#include "CommandQueue.h"
+// Global language setting
 Language currentLanguage = Language::ENGLISH;
-GameContext gameContext;
 
+bool showDebugFPS = true;
+
+bool isEmergencyMode = false;
+void drawEmergencyScreen();
+
+// Stack-allocated context — lives for the entire program lifetime since setup() never returns
+GameContext gameContext{};
+
+// Main subsystem pointers (allocated in setup())
 AsyncWebServer *server_ptr = nullptr;
 WebSerial *webSerial_ptr = nullptr;
-Preferences *preferences_ptr = nullptr;
-GameStats *gameStats_ptr = nullptr;
-WiFiManager *wifiManager_ptr = nullptr;
-BluetoothManager *bluetoothManager_ptr = nullptr;
-SerialCommandHandler *commandHandler_ptr = nullptr;
 SerialForwarder *forwardedSerial_ptr = nullptr;
 EDGE *engine = nullptr;
-GPIOButton<ESPEventPolicy> *globalButtonOk_ptr = nullptr;
-GPIOButton<ESPEventPolicy> *physicalButtonUp_ptr = nullptr;
-GPIOButton<ESPEventPolicy> *physicalButtonDown_ptr = nullptr;
-WeatherManager *weatherManager_ptr = nullptr;
-CharacterManager *characterManager_ptr = nullptr;
-DeepSleepController *deepSleepController_ptr = nullptr;
-PrequelManager *prequelManager_ptr = nullptr;
-PeriodicTaskManager *periodicTaskManager_ptr = nullptr;
-HardwareInputController *hardwareInputController_ptr = nullptr;
-PathGenerator *pathGenerator_ptr = nullptr;
-ScreenStreamer* screenStreamer_ptr = nullptr;
-
-extern Bluepad32 BP32;
+U8g2WebStreamer* screenStreamer_ptr = nullptr;
 
 const gpio_num_t VIRTUAL_BTN_OK = GPIO_NUM_0;
 const gpio_num_t VIRTUAL_BTN_LEFT = (gpio_num_t)1;
@@ -118,13 +97,15 @@ const char *OTA_PASSWORD = ""; // Set your OTA password here. Use "" or nullptr 
 
 #define I2C_SDA 5
 #define I2C_SCL 4
-#define SCREEN_WIDTH 128
-#define SCREEN_HEIGHT 64
 
 using MyDisplayDriver = U8G2_SSD1306_128X64_NONAME_F_HW_I2C;
 MyDisplayDriver* u8g2 = nullptr;
 
-ControllerPtr myControllers[BP32_MAX_GAMEPADS];
+// Asynchronous screen streaming buffer (Safe RAM snapshot)
+static uint8_t displayBackBuffer[SCREEN_BUFFER_SIZE];
+
+// [OPTIMIZED] Lock-free SPSC command queue for WebSerial
+static CommandQueue webSerialCommandQueue;
 
 unsigned long loopCounter = 0;
 unsigned long startTime = 0;
@@ -142,9 +123,6 @@ RTC_DATA_ATTR bool wokeFromDeepSleep = false;
 RTC_DATA_ATTR int rtc_forced_sleep_duration_minutes = 0;
 RTC_DATA_ATTR bool rtc_was_forced_sleep_with_duration = false;
 
-#define KEY_QUEUE_LENGTH 10
-#define KEY_QUEUE_ITEM_SIZE sizeof(uint8_t)
-QueueHandle_t keyQueue = NULL;
 void updateLastActivityTime();
 void setup();
 void loop();
@@ -154,290 +132,268 @@ void updateLastActivityTime()
     lastActivityTime = millis();
 }
 
-Scene *createBootScene_Factory(GameContext &context, void *configData)
-{
-    BootScene *scene = new BootScene();
-    if (scene) scene->init(context);
-    if (scene && configData)
-    {
-        scene->setConfig(*(static_cast<BootSceneConfig *>(configData)));
-    }
-    else if (scene)
-    {
-        BootSceneConfig defaultConfig;
-        scene->setConfig(defaultConfig);
-    }
-    return scene;
-}
-Scene *createMainScene_Factory(GameContext &context, void *configData) { 
-    MainScene* scene = new MainScene();
-    if (scene) scene->init(context);
-    return scene;
-}
-Scene *createStatsScene_Factory(GameContext &context, void *configData) { 
-    StatsScene* scene = new StatsScene();
-    if (scene) scene->init(context);
-    return scene;
-}
-Scene *createParamsScene_Factory(GameContext &context, void *configData)
-{
-    MenuParametersScene *scene = new MenuParametersScene();
-    if (scene) scene->init(context);
-    return scene;
-}
-Scene *createFlappyGameScene_Factory(GameContext &context, void *configData) { 
-    FlappyTuckScene* scene = new FlappyTuckScene();
-    if (scene) scene->init(context);
-    return scene;
-}
-Scene *createActionScene_Factory(GameContext &context, void *configData) { 
-    SceneAction* scene = new SceneAction();
-    if (scene) scene->init(context);
-    return scene;
-}
-Scene *createSleepingScene_Factory(GameContext &context, void *configData) { 
-    SleepingScene* scene = new SleepingScene();
-    if (scene) scene->init(context);
-    return scene;
-}
-Scene *createPlayMenuScene_Factory(GameContext &context, void *configData) { 
-    PlayMenuScene* scene = new PlayMenuScene();
-    if (scene) scene->init(context);
-    return scene;
-}
-Scene *createLangSelectPrequelScene_Factory(GameContext &context, void *configData) { 
-    _0LanguageSelectScene* scene = new _0LanguageSelectScene();
-    if (scene) scene->init(context);
-    return scene;
-}
-Scene *createPrequel1Scene_Factory(GameContext &context, void *configData) { 
-    _1AwakeningSparkScene* scene = new _1AwakeningSparkScene();
-    if (scene) scene->init(context);
-    return scene;
-}
-Scene *createPrequel2Scene_Factory(GameContext &context, void *configData) { 
-    _2CellularConglomerationScene* scene = new _2CellularConglomerationScene();
-    if (scene) scene->init(context);
-    return scene;
-}
-Scene *createPrequel3Scene_Factory(GameContext &context, void *configData) { 
-    _3JourneyWithinScene* scene = new _3JourneyWithinScene();
-    if (scene) scene->init(context);
-    return scene;
-}
-Scene *createPrequel4Scene_Factory(GameContext &context, void *configData) { 
-    _4ShellWeavingScene* scene = new _4ShellWeavingScene();
+template <typename T>
+Scene* createSceneFactory(GameContext& context, void* configData) {
+    T* scene = new (std::nothrow) T();
     if (scene) scene->init(context);
     return scene;
 }
 
 void setup()
 {
+    // Increase UART buffer to 4KB to prevent line dropping during large text dumps
+    Serial.setTxBufferSize(4096);
+    Serial.begin(460800);
+    
+    // Wait briefly for the PC serial monitor to connect
+    unsigned long start = millis();
+    while (!Serial && millis() - start < 1000) { delay(10); }
 
+    esp_sleep_wakeup_cause_t wakeup_reason = esp_sleep_get_wakeup_cause();
 
-    Serial.begin(115200UL, 134217756U, 3, 1);
-    //delay(100);
-    Serial.println("\nStarting TamaBouchi! (HW Serial)");
-    Serial.println("\nFree heap : " + String(ESP.getFreeHeap()));
-    Serial.println("Free min heap : " + String(ESP.getMinFreeHeap()));
+    // --- EMERGENCY MODE DETECTION ---
+    // If waking up from deep sleep via the wakeup button, DO NOT trigger emergency mode.
+    if (wakeup_reason != ESP_SLEEP_WAKEUP_EXT0) {
+        pinMode(WAKEUP_BUTTON_PIN, INPUT_PULLUP);
+        delay(50); // Stabilize
+
+        if (digitalRead(WAKEUP_BUTTON_PIN) == LOW) {
+            isEmergencyMode = true;
+            Serial.println("\n[!] EMERGENCY RECOVERY MODE TRIGGERED [!]\n");
+        }
+    } else {
+        Serial.println("\n[Info] Woke from deep sleep via button. Skipping emergency mode check.");
+    }
+
+    Serial.println("\n================================================");
+    Serial.println("Starting TamaBouchi - DIAG VERSION 3!");
+    Serial.println("================================================\n");
+    Serial.printf("Free heap : %u\n", ESP.getFreeHeap());
+    Serial.printf("Free min heap : %u\n", ESP.getMinFreeHeap());
 
     setCpuFrequencyMhz(80);
 
     Serial.println("\nLoading preferences ...");
-    preferences_ptr = new Preferences();
-    gameContext.preferences = preferences_ptr;
+    SAFE_ALLOC(Preferences, gameContext.preferences);
 
-    Serial.println("\nLoading GameStats ...");
-    gameStats_ptr = new GameStats();
-    gameContext.gameStats = gameStats_ptr;
+    Serial.println("Loading Server ...");
+    SAFE_ALLOC_ARGS(AsyncWebServer, server_ptr, 80);
 
-    Serial.println("\nLoading Server_PTR ...");
-    server_ptr = new AsyncWebServer(80);
+    // Initialisation de l'écran
+    SAFE_ALLOC_ARGS(MyDisplayDriver, u8g2, U8G2_R2, U8X8_PIN_NONE, I2C_SCL, I2C_SDA);
+    u8g2->setBusClock(1000000); 
+    u8g2->begin();
+    u8g2->setContrast(255);
+    gameContext.display = u8g2;
 
-    Serial.println("\nInitializing WebSerial ...");
-    webSerial_ptr = new WebSerial();
+    SAFE_ALLOC_ARGS(WiFiManager, gameContext.wifiManager, *gameContext.preferences, gameContext);
 
-    Serial.println("\nInitializing SerialForwarder ...");
-    forwardedSerial_ptr = new SerialForwarder(webSerial_ptr, &Serial);
+    // --- EMERGENCY MODE BIFURCATION ---
+    if (isEmergencyMode) {
+        gameContext.wifiManager->setEmergencyMode(true);
+        // Pass nullptr for GameStats
+        gameContext.wifiManager->init(WIFI_SSID, WIFI_PASSWORD, server_ptr, u8g2, OTA_PASSWORD, nullptr);
+        server_ptr->begin();
+        Serial.println("Emergency Mode: Minimal WiFi/OTA started. Bypassing engine.");
+        return; 
+    }
+
+    Serial.println("Loading GameStats ...");
+    SAFE_ALLOC(GameStats, gameContext.gameStats);
+
+    Serial.println("Initializing WebSerial ...");
+    SAFE_ALLOC(WebSerial, webSerial_ptr);
+
+    Serial.println("Initializing SerialForwarder ...");
+    SAFE_ALLOC_ARGS(SerialForwarder, forwardedSerial_ptr, webSerial_ptr, &Serial);
     gameContext.serialForwarder = forwardedSerial_ptr;
 
-    Serial.flush();
-    //delay(100);
-
-    if (forwardedSerial_ptr)
-    {
+    if (forwardedSerial_ptr) {
         forwardedSerial_ptr->enableWebSerial(true);
-        Serial.println("\n[Main] Hardware Serial test after SerialForwarder initialization");
+        Serial.println("[Main] Hardware Serial test after SerialForwarder initialization");
     }
-    debugPrint("SYSTEM", "Initializing WiFiManager...");
-    wifiManager_ptr = new WiFiManager(*preferences_ptr);
-    gameContext.wifiManager = wifiManager_ptr;
 
-    debugPrint("SYSTEM", "Initializing bluetoothManager_ptr...");
-    bluetoothManager_ptr = new BluetoothManager();
-    gameContext.bluetoothManager = bluetoothManager_ptr;
+    // From here down, NO MORE Serial.print! Use debugPrint so the Mutex protects it.
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing WiFiManager..."));
+    // wifiManager already allocated above in the common part
 
-    debugPrint("SYSTEM", "Initializing hardware buttons...");
-    globalButtonOk_ptr = new GPIOButton<ESPEventPolicy>(GPIO_NUM_0, LOW);
-    physicalButtonUp_ptr = new GPIOButton<ESPEventPolicy>(PHYSICAL_UP_BUTTON_PIN, LOW);
-    physicalButtonDown_ptr = new GPIOButton<ESPEventPolicy>(PHYSICAL_DOWN_BUTTON_PIN, LOW);
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing hardware buttons..."));
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Simple button debounce initialized."));
 
-    debugPrint("SYSTEM", "Initializing display and engine...");
-    DisplayConfig displayConf(SSD1306, I2C_SCL, I2C_SDA, U8X8_PIN_NONE, U8G2_R2, SCREEN_WIDTH, SCREEN_HEIGHT, true);
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing display and engine..."));
+    // u8g2 already initialized above
 
-    u8g2 = new MyDisplayDriver(
-        displayConf.rotation,
-        displayConf.resetPin,
-        displayConf.clockPin,
-        displayConf.dataPin
-    );
-    u8g2->begin();
+    gameContext.defaultFont = FONT_MEDIUM;
 
-    gameContext.display = u8g2;
-    gameContext.defaultFont = u8g2_font_5x7_tf;
+    // [CRITICAL FIX] Initialize Mutex BEFORE U8g2WebStreamer uses it
+    gameContext.displayMutex = xSemaphoreCreateMutex();
+    CHECK_PTR(gameContext.displayMutex, "Failed to create display mutex", ErrorSeverity::REQUIRES_REBOOT);
 
     EDGELogger engineLogger = [](const char* message) {
-        if (forwardedSerial_ptr) {
-            forwardedSerial_ptr->println(message);
-        }
+        debugPrint(DebugFeature::EDGE, message);
     };
-    engine = new EDGE(u8g2, displayConf, engineLogger);
+
+    // Allocate our Concrete Renderer
+    U8G2Renderer* u8g2Renderer_ptr = nullptr;
+    SAFE_ALLOC_ARGS(U8G2Renderer, u8g2Renderer_ptr, u8g2, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+
+    // Inject into EDGE
+    SAFE_ALLOC_ARGS(EDGE, engine, *u8g2Renderer_ptr, engineLogger);
 
     // Populate the game context with pointers from the engine
     gameContext.renderer = &engine->getRenderer();
     gameContext.sceneManager = &engine->getSceneManager();
     gameContext.inputManager = &engine->getInputManager();
 
-    // ScreenStreamer is initialized after Renderer is available in the context
-    screenStreamer_ptr = new ScreenStreamer(u8g2, server_ptr, true, true, false, 8);
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing shared DialogBox..."));
+    SAFE_ALLOC_ARGS(DialogBox, gameContext.dialogBox, *gameContext.renderer);
+
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing shared EffectsManager..."));
+    SAFE_ALLOC_ARGS(EffectsManager, gameContext.effectsManager, *gameContext.renderer);
+
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing shared ParticleSystem..."));
+    SAFE_ALLOC_ARGS(ParticleSystem, gameContext.particleSystem, *gameContext.renderer, gameContext.defaultFont, &gameContext.rng);
+
+    // Route WebStreamer logs to SerialForwarder (Async via FreeRTOS + StreamBuffer)
+    U8g2WebStreamerLogger streamerLogger = [](const char* msg) {
+        debugPrint(DebugFeature::U8G2_WEBSTREAM, msg);
+    };
+
+    // U8g2WebStreamer is initialized after Renderer is available in the context
+    // Batch size set to 1 for minimum latency.
+    SAFE_ALLOC_ARGS(U8g2WebStreamer, screenStreamer_ptr, u8g2, server_ptr, gameContext.displayMutex, "/screenviewer/ws", "/screenviewer", true, true, true, 1, streamerLogger);
+
+    // Configure dynamic buttons for the web interface with local keyboard bindings
+    screenStreamer_ptr->addButton(0, "Left", "ArrowLeft");
+    screenStreamer_ptr->addButton(1, "OK", "ArrowDown");
+    screenStreamer_ptr->addButton(2, "Right", "ArrowRight");
+
+    // Map the library's generic button events to TamaBouchi's hardware event loop
+    screenStreamer_ptr->onInput([](uint8_t btnId, WebButtonEvent eventType) {
+        EDGE_Button engineButton;
+        if (btnId == 0) engineButton = EDGE_Button::LEFT;
+        else if (btnId == 1) engineButton = EDGE_Button::OK;
+        else if (btnId == 2) engineButton = EDGE_Button::RIGHT;
+        else return;
+
+        EDGE_Event engineEvent;
+        if (eventType == WebButtonEvent::PRESS) engineEvent = EDGE_Event::PRESS;
+        else if (eventType == WebButtonEvent::RELEASE) engineEvent = EDGE_Event::RELEASE;
+        else if (eventType == WebButtonEvent::CLICK) engineEvent = EDGE_Event::CLICK;
+        else if (eventType == WebButtonEvent::LONG_PRESS) engineEvent = EDGE_Event::LONG_PRESS;
+        else return;
+
+        if (gameContext.inputManager) {
+            gameContext.inputManager->processButtonEvent(engineButton, engineEvent);
+        }
+        updateLastActivityTime();
+    });
+    
     screenStreamer_ptr->init();
 
 
-    debugPrint("SYSTEM", "Initializing character manager...");
-    characterManager_ptr = CharacterManager::getInstance();
-    gameContext.characterManager = characterManager_ptr;
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing character manager..."));
+    gameContext.characterManager = CharacterManager::getInstance();
+    CHECK_PTR(gameContext.characterManager, "CharacterManager singleton returned null", ErrorSeverity::REQUIRES_REBOOT);
 
-    debugPrint("SYSTEM", "Initializing PathGenerator...");
-    pathGenerator_ptr = new PathGenerator();
-    gameContext.pathGenerator = pathGenerator_ptr;
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing PathGenerator..."));
+    SAFE_ALLOC(PathGenerator, gameContext.pathGenerator);
 
-    debugPrint("SYSTEM", "Initializing deep sleep controller...");
-    deepSleepController_ptr = new DeepSleepController(u8g2);
-    gameContext.deepSleepController = deepSleepController_ptr;
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing deep sleep controller..."));
+    SAFE_ALLOC_ARGS(DeepSleepController, gameContext.deepSleepController, u8g2, gameContext.displayMutex);
 
-    debugPrint("SYSTEM", "Initializing prequel manager...");
-    prequelManager_ptr = new PrequelManager(gameContext);
-    gameContext.prequelManager = prequelManager_ptr;
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing prequel manager..."));
+    SAFE_ALLOC_ARGS(PrequelManager, gameContext.prequelManager, gameContext);
 
-    debugPrint("SYSTEM", "Initializing periodic task manager...");
-    periodicTaskManager_ptr = new PeriodicTaskManager(gameContext);
-    gameContext.periodicTaskManager = periodicTaskManager_ptr;
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing periodic task manager..."));
+    SAFE_ALLOC_ARGS(PeriodicTaskManager, gameContext.periodicTaskManager, gameContext);
 
-    debugPrint("SYSTEM", "Initializing hardware input controller...");
-    hardwareInputController_ptr = new HardwareInputController();
-    gameContext.hardwareInputController = hardwareInputController_ptr;
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing hardware input controller..."));
+    SAFE_ALLOC(HardwareInputController, gameContext.hardwareInputController);
 
-    debugPrint("SYSTEM", "Initializing WeatherManager...");
-    weatherManager_ptr = new WeatherManager(gameContext);
-    gameContext.weatherManager = weatherManager_ptr;
+    // [VALIDATION] All core objects allocated successfully - no need for late null check
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Core objects allocated and validated."));
 
-    if (!preferences_ptr || !gameStats_ptr || !server_ptr || !webSerial_ptr || !forwardedSerial_ptr || !wifiManager_ptr || !bluetoothManager_ptr || !globalButtonOk_ptr || !physicalButtonUp_ptr || !physicalButtonDown_ptr || !u8g2 || !engine || !characterManager_ptr || !deepSleepController_ptr || !prequelManager_ptr || !periodicTaskManager_ptr || !hardwareInputController_ptr || !weatherManager_ptr || !pathGenerator_ptr || !screenStreamer_ptr)
+    gameContext.gameStats->load();
+    if (gameContext.gameStats->selectedLanguage != LANGUAGE_UNINITIALIZED)
     {
-        Serial.println("!!! FATAL: Core object allocation failed! Halting.");
-        while (1)
-            ;
-    }
-    debugPrint("SYSTEM", "Core objects allocated/retrieved.");
-
-    gameStats_ptr->load();
-    if (gameStats_ptr->selectedLanguage != LANGUAGE_UNINITIALIZED)
-    {
-        currentLanguage = gameStats_ptr->selectedLanguage;
+        currentLanguage = gameContext.gameStats->selectedLanguage;
     }
     else
     {
         currentLanguage = Language::ENGLISH;
     }
 
-    characterManager_ptr->init(gameStats_ptr);
-    debugPrint("SYSTEM", "Initial game stats loaded & CharacterManager initialized.");
+    gameContext.characterManager->init(gameContext.gameStats);
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Initial game stats loaded & CharacterManager initialized."));
 
-    commandHandler_ptr = new SerialCommandHandler(gameContext);
-    gameContext.commandHandler = commandHandler_ptr;
+    SAFE_ALLOC_ARGS(SerialCommandHandler, gameContext.commandHandler, gameContext);
+    CHECK_PTR(gameContext.commandHandler, "Command Handler allocation failed", ErrorSeverity::REQUIRES_REBOOT);
 
-    if (!commandHandler_ptr)
-    {
-        Serial.println("!!! FATAL: Command Handler allocation failed! Halting.");
-        while (1)
-            ;
-    }
+    gameContext.lastWakeUpInfo = gameContext.deepSleepController->processWakeUp(gameContext.gameStats);
+    debugPrintf_P(DebugFeature::SLEEP_CONTROLLER, PSTR("Main setup: wasWakeUpFromDeepSleep=%s, deepSleepMinutesPassed=%d\r\n"),
+                gameContext.lastWakeUpInfo.wasWakeUpFromDeepSleep ? "true" : "false", 
+                gameContext.lastWakeUpInfo.sleepDurationMinutes);
 
-    keyQueue = xQueueCreate(KEY_QUEUE_LENGTH, KEY_QUEUE_ITEM_SIZE);
-    if (keyQueue == NULL)
-    {
-        debugPrint("SYSTEM", "!!! ERROR Creating Key Queue !!!");
-    }
-    else
-    {
-        debugPrint("SYSTEM", "Key Queue created successfully.");
-    }
-
-    gameContext.lastWakeUpInfo = deepSleepController_ptr->processWakeUp(gameStats_ptr);
-    debugPrintf("SLEEP_CONTROLLER", "Main setup: initialBootWasDeepSleepWake=%d, initialDeepSleepMinutesPassed=%d",
-                gameContext.lastWakeUpInfo.wasWakeUpFromDeepSleep, gameContext.lastWakeUpInfo.sleepDurationMinutes);
-
-    periodicTaskManager_ptr->init();
+    gameContext.periodicTaskManager->init();
     lastActivityTime = millis();
 
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
-    debugPrint("SYSTEM", "Default event loop created.");
+    esp_err_t err = esp_event_loop_create_default();
+    // ESP_ERR_INVALID_STATE means the loop was already created (Arduino core does this in ESP-IDF 5.x) — treat as success
+    CHECK_RESULT(err == ESP_OK || err == ESP_ERR_INVALID_STATE, "Failed to create default event loop", ErrorSeverity::REQUIRES_REBOOT);
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Default event loop created."));
+    
     if (u8g2)
     {
         u8g2->setPowerSave(0);
-        debugPrint("SYSTEM", "Display power save OFF.");
+        debugPrint_P(DebugFeature::SYSTEM, PSTR("Display power save OFF."));
     }
 
+    // [ASYNC RENDER] Tell WebStreamer to read from our dedicated backbuffer
+    screenStreamer_ptr->setFrameBuffer(displayBackBuffer);
+
+    gameContext.pageFlipTransition.autoDelete = false;
     engine->init();
 
-    hardwareInputController_ptr->init(&gameContext, bluetoothManager_ptr, myControllers, &updateLastActivityTime);
+    gameContext.hardwareInputController->init(&gameContext, &updateLastActivityTime);
+
 
     // SceneManager is now accessed via the context, which is guaranteed to be valid here
-    gameContext.sceneManager->registerScene("BOOT", [&](void* configData) { return createBootScene_Factory(gameContext, configData); });
-    gameContext.sceneManager->registerScene("MAIN", [&](void* configData) { return createMainScene_Factory(gameContext, configData); });
-    gameContext.sceneManager->registerScene("STATS", [&](void* configData) { return createStatsScene_Factory(gameContext, configData); });
-    gameContext.sceneManager->registerScene("PARAMS", [&](void* configData) { return createParamsScene_Factory(gameContext, configData); });
-    gameContext.sceneManager->registerScene("FLAPPY_GAME", [&](void* configData) { return createFlappyGameScene_Factory(gameContext, configData); });
-    gameContext.sceneManager->registerScene("ACTIONS", [&](void* configData) { return createActionScene_Factory(gameContext, configData); });
-    gameContext.sceneManager->registerScene("SLEEPING", [&](void* configData) { return createSleepingScene_Factory(gameContext, configData); });
-    gameContext.sceneManager->registerScene("PLAY_MENU", [&](void* configData) { return createPlayMenuScene_Factory(gameContext, configData); });
-    gameContext.sceneManager->registerScene("LANGUAGE_SELECT_PREQUEL", [&](void* configData) { return createLangSelectPrequelScene_Factory(gameContext, configData); });
-    gameContext.sceneManager->registerScene("PREQUEL_STAGE_1", [&](void* configData) { return createPrequel1Scene_Factory(gameContext, configData); });
-    gameContext.sceneManager->registerScene("PREQUEL_STAGE_2", [&](void* configData) { return createPrequel2Scene_Factory(gameContext, configData); });
-    gameContext.sceneManager->registerScene("PREQUEL_STAGE_3", [&](void* configData) { return createPrequel3Scene_Factory(gameContext, configData); });
-    gameContext.sceneManager->registerScene("PREQUEL_STAGE_4", [&](void* configData) { return createPrequel4Scene_Factory(gameContext, configData); });
+    gameContext.sceneManager->registerScene("BOOT", [&](void* data) { return createSceneFactory<BootScene>(gameContext, data); });
+    gameContext.sceneManager->registerScene("MAIN", [&](void* data) { return createSceneFactory<MainScene>(gameContext, data); });
+    gameContext.sceneManager->registerScene("STATS", [&](void* data) { return createSceneFactory<StatsScene>(gameContext, data); });
+    gameContext.sceneManager->registerScene("PARAMS", [&](void* data) { return createSceneFactory<MenuParametersScene>(gameContext, data); });
+    gameContext.sceneManager->registerScene("FLAPPY_GAME", [&](void* data) { return createSceneFactory<FlappyTuckScene>(gameContext, data); });
+    gameContext.sceneManager->registerScene("ACTIONS", [&](void* data) { return createSceneFactory<SceneAction>(gameContext, data); });
+    gameContext.sceneManager->registerScene("SLEEPING", [&](void* data) { return createSceneFactory<SleepingScene>(gameContext, data); });
+    gameContext.sceneManager->registerScene("PLAY_MENU", [&](void* data) { return createSceneFactory<PlayMenuScene>(gameContext, data); });
+    gameContext.sceneManager->registerScene("EFFECTS_TEST", [&](void* data) { return createSceneFactory<EffectsTestScene>(gameContext, data); });
+    gameContext.sceneManager->registerScene("LANGUAGE_SELECT_PREQUEL", [&](void* data) { return createSceneFactory<_0LanguageSelectScene>(gameContext, data); });
+    gameContext.sceneManager->registerScene("PREQUEL_STAGE_1", [&](void* data) { return createSceneFactory<_1AwakeningSparkScene>(gameContext, data); });
+    gameContext.sceneManager->registerScene("PREQUEL_STAGE_2", [&](void* data) { return createSceneFactory<_2CellularConglomerationScene>(gameContext, data); });
+    gameContext.sceneManager->registerScene("PREQUEL_STAGE_3", [&](void* data) { return createSceneFactory<_3JourneyWithinScene>(gameContext, data); });
+    gameContext.sceneManager->registerScene("PREQUEL_STAGE_4", [&](void* data) { return createSceneFactory<_4ShellWeavingScene>(gameContext, data); });
 
-    BootSceneConfig bootConfig;
-    bootConfig.isWakingUp = gameContext.lastWakeUpInfo.wasWakeUpFromDeepSleep;
-    bootConfig.sleepDurationMinutes = gameContext.lastWakeUpInfo.sleepDurationMinutes;
-    gameContext.sceneManager->requestSetCurrentScene("BOOT", &bootConfig);
+    gameContext.sceneManager->registerScene("BENCHMARK", [&](void* data) { 
+        return createSceneFactory<BenchmarkScene>(gameContext, data); 
+    });
+
+    // [FIX] Pass nullptr to requestSetCurrentScene to avoid stack-allocated dangling pointer issues.
+    // BootScene now fetches wake-up info directly from the global context.
+    gameContext.sceneManager->requestSetCurrentScene("BOOT", nullptr);
 
 
-    debugPrint("SYSTEM", "Display and Engine setup completed.");
-    wifiManager_ptr->init(WIFI_SSID, WIFI_PASSWORD, server_ptr, u8g2, OTA_PASSWORD, gameStats_ptr);
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Display and Engine setup completed."));
+    gameContext.wifiManager->init(WIFI_SSID, WIFI_PASSWORD, server_ptr, u8g2, OTA_PASSWORD, gameContext.gameStats);
     server_ptr->begin();
-    debugPrint("WIFI_MANAGER", "WiFi Manager initialized and HTTP server started for OTA.");
-    debugPrint("SYSTEM", "Initializing WebSerial OnMessage...");
+    debugPrint_P(DebugFeature::WIFI_MANAGER, PSTR("WiFi Manager initialized and HTTP server started for OTA."));
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing WebSerial OnMessage..."));
     webSerial_ptr->onMessage(
         [&](const std::string &msg)
         {
-            debugPrintf("WIFI_MANAGER", "WebSerial RX: %s", msg.c_str());
-            if (gameContext.commandHandler)
-            {
-                gameContext.commandHandler->processSerialCommand(String(msg.c_str()));
-            }
-            else
-            {
-                debugPrint("SYSTEM", "ERROR: commandHandler is null in WebSerial callback (via context)!");
+            debugPrintf_P(DebugFeature::WIFI_MANAGER, PSTR("WebSerial RX: %s\r\n"), msg.c_str());
+            if (!webSerialCommandQueue.tryPush(msg.c_str(), msg.length())) {
+                debugPrint_P(DebugFeature::WIFI_MANAGER, PSTR("WebSerial command queue full, command dropped"));
             }
         });
     webSerial_ptr->setBuffer(0);
@@ -445,67 +401,84 @@ void setup()
     Serial.flush();
     //delay(100);
     webSerial_ptr->begin(server_ptr);
+    
+    // [NEW] Hook up the connection state callback
+    webSerial_ptr->onClientState([&](size_t count) {
+        if (forwardedSerial_ptr) {
+            forwardedSerial_ptr->updateClientCount((int)count);
+            Serial.printf("[System] WebSerial Client Update: %d active connection(s).\n", count); 
+        }
+    });
+
     //delay(100);
-    debugPrint("SYSTEM", "WebSerial initialized.");
-    debugPrint("SYSTEM", "Initializing setKeyQueue...");
-    if (gameContext.inputManager)
-    {
-        gameContext.inputManager->setKeyQueue(keyQueue);
-    }
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("WebSerial initialized."));
 
-    debugPrint("SYSTEM", "Initializing ESP_ERROR_CHECK...");
-    ESP_ERROR_CHECK(esp_event_handler_instance_register(EBTN_EVENTS, ESP_EVENT_ANY_ID, &HardwareInputController::handleButtonEvent_static, NULL, NULL));
-    globalButtonOk_ptr->enableEvent(ESPButton::event_t::click);
-    globalButtonOk_ptr->enableEvent(ESPButton::event_t::longPress);
-    globalButtonOk_ptr->enableEvent(ESPButton::event_t::release, false);
-    globalButtonOk_ptr->enable();
-    physicalButtonUp_ptr->enableEvent(ESPButton::event_t::click);
-    physicalButtonUp_ptr->enable();
-    physicalButtonDown_ptr->enableEvent(ESPButton::event_t::click);
-    physicalButtonDown_ptr->enable();
-    debugPrint("HARDWARE_INPUT", "Global & Physical Buttons setup completed.");
-    debugPrint("BLUETOOTH", "Initializing Bluepad32 Core...");
-    BP32.setup(&HardwareInputController::onConnectedController_static, &HardwareInputController::onDisconnectedController_static);
-    debugPrint("BLUETOOTH", "Bluepad32 setup complete.");
-
-    if (gameContext.bluetoothManager) {
-        gameContext.bluetoothManager->init(&gameContext, myControllers);
-        gameContext.bluetoothManager->fullyDisableStack(); 
-        debugPrint("BLUETOOTH", "Bluetooth stack disabled by default on boot.");
-    }
-
-
-    debugPrint("BLUETOOTH", "Bluetooth Setup Complete.");
+    debugPrint_P(DebugFeature::HARDWARE_INPUT, PSTR("Simple button polling active (no ESPAsyncButton task needed)."));
 
     if (gameContext.commandHandler)
         gameContext.commandHandler->init();
 
-    debugPrint("SYSTEM", "Setup completed.");
+    debugPrint_P(DebugFeature::SYSTEM, PSTR("Setup completed."));
+    HeapDiagnostics::logHeapStats("End of Setup");
+    HeapMonitor::logHeap("End of Setup");
+    HeapMonitor::checkHeapStatus();
     startTime = millis();
     previousTickTime = micros();
 }
 
 void loop()
 {
-    if (wifiManager_ptr && wifiManager_ptr->isRebootRequired()) {
-        delay(500); // Give a moment for any final serial/network traffic
-        ESP.restart();
+    // Cache millis() once per loop iteration for use throughout the frame
+    gameContext.currentTime = millis();
+    unsigned long currentMillis = gameContext.currentTime;
+    // --- EMERGENCY MODE LOOP ---
+    if (isEmergencyMode) {
+        bool otaActive = false;
+        if (gameContext.wifiManager) {
+            gameContext.wifiManager->handleOTA(); // Handle reboot if update success
+            otaActive = gameContext.wifiManager->isOTAInProgress();
+        }
+        
+        // Prevent I2C thrashing by throttling emergency rendering
+        // if the OTA screen is currently taking over the display.
+        static unsigned long lastEmergencyDraw = 0;
+        if (!otaActive && (currentMillis - lastEmergencyDraw > 1000)) {
+            drawEmergencyScreen();            // Synchronous minimal display
+            lastEmergencyDraw = currentMillis;
+        }
+        
+        vTaskDelay(pdMS_TO_TICKS(100));       // Yield to WiFi stack
+        return;                               // Bypass all game logic
     }
 
-    if (!engine || !gameContext.commandHandler || !gameContext.wifiManager ||
-        !gameContext.bluetoothManager || !gameContext.gameStats || !gameContext.serialForwarder ||
+    // [SAFE CHECK] Verify only critical components - others are optional
+    CHECK_PTR(gameContext.sceneManager, "SceneManager null in loop", ErrorSeverity::REQUIRES_REBOOT);
+    CHECK_PTR(gameContext.renderer, "Renderer null in loop", ErrorSeverity::REQUIRES_REBOOT);
+    CHECK_PTR(engine, "Engine null in loop", ErrorSeverity::REQUIRES_REBOOT);
+
+    // Optional: Check other components and handle gracefully if missing
+    if (!gameContext.commandHandler || !gameContext.wifiManager ||
+        !gameContext.gameStats || !gameContext.serialForwarder ||
         !gameContext.characterManager || !gameContext.deepSleepController ||
-        !prequelManager_ptr || !gameContext.periodicTaskManager || !gameContext.hardwareInputController ||
-        !gameContext.weatherManager || !gameContext.pathGenerator || !gameContext.sceneManager || !gameContext.inputManager || !gameContext.renderer || !gameContext.display || !screenStreamer_ptr)
+        !gameContext.prequelManager || !gameContext.periodicTaskManager || !gameContext.hardwareInputController ||
+        !gameContext.pathGenerator || !gameContext.inputManager || 
+        !gameContext.display || !screenStreamer_ptr)
     {
-        Serial.println("Loop Error: Core object pointer(s) or context members are NULL!");
+        HANDLE_ERROR(DebugFeature::SYSTEM, "Non-critical component missing, continuing with degraded functionality", 
+                    ErrorSeverity::DEGRADED);
         delay(1000);
         return;
     }
 
+    gameContext.gameStats->processPendingUpdates();
+
+    if (gameContext.hardwareInputController) {
+        gameContext.hardwareInputController->update(currentMillis);
+    }
+
     gameContext.wifiManager->handleOTA();
 
-    if (wifiManager_ptr->isOTAInProgress()) {
+    if (gameContext.wifiManager->isOTAInProgress()) {
         if (gameContext.serialForwarder) {
             gameContext.serialForwarder->flushWebSerial(); 
         }
@@ -513,28 +486,86 @@ void loop()
         return;
     }
 
-    if (gameContext.sceneManager->isSceneChangePending()) {
-        String pendingName = gameContext.sceneManager->getPendingSceneName();
-        if (pendingName == "POST_BOOT_TRANSITION") {
-             debugPrint("SYSTEM", "main.cpp: Handling POST_BOOT_TRANSITION logic.");
-             String nextScene = gameContext.prequelManager->getNextSceneNameAfterBootOrPrequel();
-             gameContext.sceneManager->clearPendingSceneChange(); 
-             gameContext.sceneManager->requestSetCurrentScene(nextScene, nullptr); 
+    // [OPTIMIZED] Handle POST_BOOT_TRANSITION once — skip after first resolution
+    {
+        static bool bootTransitionHandled = false;
+        if (!bootTransitionHandled && gameContext.sceneManager->isSceneChangePending()) {
+            const char* pendingName = gameContext.sceneManager->getPendingSceneName();
+            if (pendingName && strcmp(pendingName, "POST_BOOT_TRANSITION") == 0) {
+                debugPrint_P(DebugFeature::SYSTEM, PSTR("main.cpp: Handling POST_BOOT_TRANSITION logic."));
+                const char* nextScene = gameContext.prequelManager->getNextSceneNameAfterBootOrPrequel();
+                gameContext.sceneManager->clearPendingSceneChange();
+                gameContext.sceneManager->requestSetCurrentScene(nextScene, nullptr);
+                bootTransitionHandled = true;
+            }
         }
     }
 
 
     gameContext.commandHandler->handleSerialInput();
 
-    unsigned long currentMillis = millis();
+    // [OPTIMIZED] Process queued WebSerial commands using lock-free ring buffer
+    {
+        char cmdBuffer[CommandQueue::CMD_BUFFER_SIZE];
+        int processedCount = 0;
+        static constexpr int MAX_COMMANDS_PER_FRAME = 5;  // Limit per-frame processing
+        
+        while (processedCount < MAX_COMMANDS_PER_FRAME && 
+               webSerialCommandQueue.tryPop(cmdBuffer, sizeof(cmdBuffer)))
+        {
+            if (gameContext.commandHandler)
+            {
+                gameContext.commandHandler->processSerialCommand(cmdBuffer);
+            }
+            processedCount++;
+        }
+    }
 
+    // [HEAP MONITORING] Frequency conditional on DEBUG_ENABLED
+    // Debug builds: Check every 1s for responsive debugging
+    // Release builds: Check every 5s to reduce CPU overhead (~2-5% savings)
+    {
+        static uint32_t cachedFreeHeap = 0;
+        static unsigned long lastHeapCheckTime = 0;
+        static bool lastWasCritical = false;
 
-    gameContext.bluetoothManager->update(currentMillis);
-    gameContext.inputManager->processQueuedKeys();
+        #ifdef DEBUG_ENABLED
+            constexpr unsigned long HEAP_CHECK_INTERVAL_MS = 1000;  // 1s in debug
+        #else
+            constexpr unsigned long HEAP_CHECK_INTERVAL_MS = HeapMonitor::THROTTLED_CHECK_INTERVAL_MS;  // 5s in release
+        #endif
+
+        if (currentMillis - lastHeapCheckTime >= HEAP_CHECK_INTERVAL_MS) {
+            lastHeapCheckTime = currentMillis;
+            cachedFreeHeap = ESP.getFreeHeap();
+        }
+
+        if (cachedFreeHeap < SystemCleanup::HEAP_CRITICAL_THRESHOLD && !lastWasCritical) {
+            debugPrintf_P(DebugFeature::SYSTEM, PSTR("!!! CRITICAL HEAP: Free heap %u bytes, min %u bytes\r\n"),
+                       cachedFreeHeap, ESP.getMinFreeHeap());
+            SystemCleanup::performEmergencyCleanup(gameContext);
+            lastWasCritical = true;
+        } else if (cachedFreeHeap >= SystemCleanup::HEAP_CRITICAL_THRESHOLD) {
+            lastWasCritical = false;
+        }
+
+        static unsigned long lastWarningLog = 0;
+        if (cachedFreeHeap < SystemCleanup::HEAP_WARNING_THRESHOLD &&
+            cachedFreeHeap >= SystemCleanup::HEAP_CRITICAL_THRESHOLD &&
+            currentMillis - lastWarningLog > 30000) {
+            debugPrintf_P(DebugFeature::SYSTEM, PSTR("[WARNING] Low heap: %u bytes free, min %u bytes\r\n"),
+                       cachedFreeHeap, ESP.getMinFreeHeap());
+            lastWarningLog = currentMillis;
+        }
+    }
+
+    // Refresh currentMillis to prevent unsigned underflow if lastActivityTime was updated 
+    // to a newer time during input handling earlier in this loop frame.
+    currentMillis = millis();
 
     if (currentMillis - lastActivityTime > INACTIVITY_TIMEOUT_MILLIS)
     {
-        debugPrintf("SLEEP_CONTROLLER", "Inactivity timeout (%lu ms). Going to sleep.\n", INACTIVITY_TIMEOUT_MILLIS);
+        debugPrintf_P(DebugFeature::SLEEP_CONTROLLER, PSTR("Inactivity timeout (%lu ms). Going to sleep.\r\n"), INACTIVITY_TIMEOUT_MILLIS);
         gameContext.deepSleepController->goToSleep(false);
     }
 
@@ -544,28 +575,181 @@ void loop()
     {
         unsigned long elapsedMicros = currentTimeMicros - previousTickTime;
         unsigned long ticksToProcess = elapsedMicros / TICK_INTERVAL_MICROS;
-        if (ticksToProcess > 5) ticksToProcess = 5;
-        previousTickTime += ticksToProcess * TICK_INTERVAL_MICROS;
+        if (ticksToProcess > 5) {
+            ticksToProcess = 5;
+            // [FIX] Prevent "spiral of death" stuttering by dropping unprocessed lag entirely
+            previousTickTime = currentTimeMicros - (ticksToProcess * TICK_INTERVAL_MICROS);
+        } else {
+            previousTickTime += ticksToProcess * TICK_INTERVAL_MICROS;
+        }
+
+        Scene* currentScene = gameContext.sceneManager->getCurrentScene();
+        bool managesDrawing = currentScene && currentScene->doesManageOwnDrawing();
 
         for (unsigned long i = 0; i < ticksToProcess; ++i)
         {
-            engine->update();
+            engine->update(TICK_INTERVAL_MICROS / 1000);
         }
         tickCounter += ticksToProcess;
 
+        // Monitor heap after engine update (scene transitions happen here)
+        // Debug: every 1s for responsive debugging
+        // Release: every 5s to reduce CPU overhead
+        static uint32_t lastEngineUpdateHeap = 0;
+        static unsigned long lastEngineHeapSample = 0;
+        #ifdef DEBUG_ENABLED
+            constexpr unsigned long ENGINE_HEAP_CHECK_INTERVAL_MS = 1000;  // 1s in debug
+        #else
+            constexpr unsigned long ENGINE_HEAP_CHECK_INTERVAL_MS = 5000;  // 5s in release
+        #endif
+        if (currentMillis - lastEngineHeapSample >= ENGINE_HEAP_CHECK_INTERVAL_MS) {
+            uint32_t currentHeap = HeapMonitor::getHeap();
+            if (lastEngineUpdateHeap > 0) {
+                int32_t delta = (int32_t)currentHeap - (int32_t)lastEngineUpdateHeap;
+                if (delta < -1000) {  // Log if more than 1KB change
+                    debugPrintf_P(DebugFeature::SYSTEM, PSTR("[Heap] Engine update delta: %+d bytes (before=%u, after=%u)"),
+                               delta, lastEngineUpdateHeap, currentHeap);
+                }
+            }
+            lastEngineUpdateHeap = currentHeap;
+            lastEngineHeapSample = currentMillis;
+        }
+
+        // 1. Clear RAM buffer (unless GEM manages its own paging)
+        if (!managesDrawing) {
+            u8g2->clearBuffer();
+        }
+        
+        // 2. Execute draw calls (GEM uses I2C directly here via firstPage/nextPage)
         engine->draw();
 
+        // --- NEW: FPS COUNTER OVERLAY ---
+        // Only draw the FPS meter if the current scene is not managing its own drawing (e.g. active GEM menus)
+        if (showDebugFPS && !managesDrawing) {
+            static int currentFPS = 0;
+            static char fpsBuf[16] = "FPS:?";
+            static unsigned long fpsStartTime = 0;
+            static int fpsFrameCount = 0;
+            static unsigned long lastFPSDraw = 0;
+            
+            fpsFrameCount++;
+            if (currentMillis - fpsStartTime >= 1000) {
+                currentFPS = fpsFrameCount;
+                snprintf(fpsBuf, sizeof(fpsBuf), "FPS:%d", currentFPS);
+                fpsFrameCount = 0;
+                fpsStartTime = currentMillis;
+            }
+            // Redraw FPS overlay every 500ms to reduce per-frame draw overhead
+            if (u8g2 && (currentMillis - lastFPSDraw >= 500)) {
+                uint8_t origColor = u8g2->getDrawColor();
+                u8g2->setDrawColor(static_cast<uint8_t>(DrawMode::XOR));
+                u8g2->setFont(u8g2_font_4x6_tr);
+                u8g2->drawStr(SCREEN_WIDTH - 28, MENU_TOP_OFFSET, fpsBuf);
+                u8g2->setDrawColor(origColor);
+                lastFPSDraw = currentMillis;
+            }
+        }
+        // --- END FPS COUNTER ---
+
+        // 3. Snapshot the RAM buffer for the WebStreamer (Core 0 safety)
+        if (gameContext.displayMutex) xSemaphoreTake(gameContext.displayMutex, portMAX_DELAY);
+        memcpy(displayBackBuffer, u8g2->getBufferPtr(), SCREEN_BUFFER_SIZE);
+        if (gameContext.displayMutex) xSemaphoreGive(gameContext.displayMutex);
+
+        // 4. Send RAM buffer over I2C synchronously (if not handled by GEM)
+        if (!managesDrawing) {
+            u8g2->sendBuffer();
+        }
+
+        // 5. Trigger compression/websocket task on Core 0
         if (screenStreamer_ptr) {
             screenStreamer_ptr->streamFrame();
         }
-    } else {
-        vTaskDelay(pdMS_TO_TICKS(1));
     }
 
 
     if (gameContext.periodicTaskManager) {
         gameContext.periodicTaskManager->update(currentMillis, lastActivityTime);
     }
+    
+    // [OPTIMIZED] Global Sleep Transition Check: Only runs when isSleeping is true,
+    // and short-circuits immediately for non-sleepable scenes (BOOT, SLEEPING, PREQUEL*).
+    if (gameContext.gameStats->isSleeping) {
+        const char* curScene = gameContext.sceneManager->getCurrentSceneName();
+        if (curScene && curScene[0] != '\0') {
+            // Quick prefix checks avoid full strcmp when possible
+            bool isProtected = (curScene[0] == 'B' && strcmp(curScene, "BOOT") == 0) ||
+                               (curScene[0] == 'S' && strcmp(curScene, "SLEEPING") == 0) ||
+                               (curScene[0] == 'P' && strncmp(curScene, "PREQUEL", 7) == 0);
+            if (!isProtected) {
+                debugPrint_P(DebugFeature::SYSTEM, PSTR("Global Sleep Check: Forcing UI to SleepingScene."));
+                gameContext.sceneManager->requestSetCurrentScene("SLEEPING");
+            }
+        }
+    }
+    
+    // [DEBUG] Heartbeat to verify loop is running
+    static unsigned long lastHeartbeat = 0;
+    if (currentMillis - lastHeartbeat > 10000) { // Every 10s is enough
+        // Log dropped WebSerial commands
+        uint32_t dropped = webSerialCommandQueue.getDroppedCount();
+        if (dropped > 0) {
+            debugPrintf_P(DebugFeature::WIFI_MANAGER, PSTR("[WebSerial] Commands dropped: %lu (queue full)\r\n"), dropped);
+            webSerialCommandQueue.resetDroppedCount();
+        }
+        SystemCleanup::HeapStatus status = SystemCleanup::checkHeapStatus();
+        const char* statusStr = (status == SystemCleanup::HeapStatus::HEALTHY) ? "HEALTHY" :
+                               (status == SystemCleanup::HeapStatus::WARNING) ? "WARNING" : "CRITICAL";
+        
+        debugPrintf_P(DebugFeature::SYSTEM, PSTR("[Heartbeat] Heap: %u bytes free, min %u bytes, status: %s\r\n"),
+                   ESP.getFreeHeap(), ESP.getMinFreeHeap(), statusStr);
+        
+        // Enhanced heap monitoring with HeapMonitor
+        HeapMonitor::logHeap("Heartbeat");
+        HeapMonitor::logFragmentation();
+        
+        lastHeartbeat = currentMillis;
+    }
 
     gameContext.serialForwarder->flushWebSerial();
+
+    // Yield to IDLE task to let WiFi/TCP stack process
+    vTaskDelay(pdMS_TO_TICKS(1));
+}
+
+void drawEmergencyScreen() {
+    if (!u8g2) return;
+
+    u8g2->firstPage();
+    do {
+        u8g2->setDrawColor(static_cast<uint8_t>(DrawMode::Solid));
+        u8g2->setFont(FONT_MEDIUM);
+        
+        // Titre
+        int fontH = u8g2->getMaxCharHeight();
+        int headerH = fontH + 4;
+        u8g2->drawBox(0, 0, SCREEN_WIDTH, headerH);
+        u8g2->setDrawColor(static_cast<uint8_t>(DrawMode::Clear));
+        int titleW = u8g2->getStrWidth("RECOVERY MODE");
+        u8g2->drawStr((SCREEN_WIDTH - titleW) / 2, headerH - 3, "RECOVERY MODE");
+        
+        // Status WiFi
+        u8g2->setDrawColor(static_cast<uint8_t>(DrawMode::Solid));
+        if (WiFi.status() == WL_CONNECTED) {
+            u8g2->drawStr(5, headerH + fontH + 2, "Status: Connected");
+            u8g2->drawStr(5, headerH + (fontH * 2) + 6, "IP:");
+            u8g2->drawStr(25, headerH + (fontH * 2) + 6, WiFi.localIP().toString().c_str());
+            
+            // Consigne utilisateur
+            u8g2->setFont(FONT_SMALL);
+            int urlW = u8g2->getStrWidth("Go to /update");
+            u8g2->drawStr((SCREEN_WIDTH - urlW) / 2, SCREEN_HEIGHT - 4, "Go to /update");
+        } else {
+            u8g2->drawStr(5, headerH + fontH + 2, "Status: Connecting...");
+            u8g2->drawStr(5, headerH + (fontH * 2) + 6, "SSID:");
+            if (gameContext.wifiManager) {
+                u8g2->drawStr(35, headerH + (fontH * 2) + 6, gameContext.wifiManager->getSSID());
+            }
+        }
+    } while (u8g2->nextPage());
 }

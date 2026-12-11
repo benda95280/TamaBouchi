@@ -1,76 +1,49 @@
-#pragma once
+#ifndef STATS_SCENE_H
+#define STATS_SCENE_H
 
-#include "Scene.h"
-#include "GEM_u8g2.h"
-#include "espasyncbutton.hpp"
-#include <memory> // For unique_ptr
-#include "../../DebugUtils.h"
-#include "../../System/GameContext.h" // For GameContext
+#include "../BaseGameScene.h"
 
 // Forward Declarations
+class Renderer;
 class U8G2;
 
-// Width for gauge bar characters (adjust as needed)
-#define GAUGE_CHAR_WIDTH 10
-
-class StatsScene : public Scene {
+class StatsScene : public BaseGameScene {
 public:
     StatsScene();
     ~StatsScene() override;
 
-    // This is a scene-specific init, not an override of the base class.
-    void init(GameContext& context); 
-    void onEnter() override;
-    void onExit() override;
-    void update(unsigned long deltaTime) override;
-    void draw(Renderer& renderer) override;
+    void onSceneInit() override;
+    void onSceneEnter() override;
+    void onSceneExit() override;
+    void onSceneUpdate(unsigned long deltaTime) override;
+    void onSceneDraw(Renderer& renderer) override;
 
-    bool usesKeyQueue() const override { return true; }
-    void processKeyPress(uint8_t keyCode) override;
-
-    std::unique_ptr<GEM_u8g2> menu;
+    void registerSceneInputs() override;
 
 private:
-    // Scene-specific context pointer
-    GameContext* _gameContext = nullptr;
-
-    GEMPage menuPageStats;
-
-    // Buffers for formatted strings
-    char ageBuffer[16];
-    char healthBuffer[32];
-    char happyBuffer[32];
-    char dirtyBuffer[32];
-    char sicknessBuffer[24];
-    char fatigueBuffer[32];
-    char hungerBuffer[32];
-    char weightBuffer[16];
-    char playTimeBuffer[24];
-    char sleepBuffer[16];
-    char poopBuffer[16]; 
-    char exitHintBuffer[24];
-
-    // GEMItems (Labels pointing to buffers)
-    GEMItem menuItemAge;
-    GEMItem menuItemHealth;
-    GEMItem menuItemHappy;
-    GEMItem menuItemDirty;
-    GEMItem menuItemSickness;
-    GEMItem menuItemFatigue;
-    GEMItem menuItemHunger;
-    GEMItem menuItemWeight;
-    GEMItem menuItemPlayTime;
-    GEMItem menuItemSleep;
-    GEMItem menuItemPoop; 
-    GEMItem menuItemExitHint;
-
     U8G2* u8g2_ptr = nullptr;
-    uint8_t fontWidth = 4;
-    uint8_t gaugeWidthChars = GAUGE_CHAR_WIDTH;
 
-    // Button Callbacks
+    int _currentPage = 0;
+    int _lastPage = 0;
+    float _transitionOffsetX = 0.0f;
+    static const int MAX_PAGES = 3;
+
+    float _gearRotationAngle = 0.0f;
+
+    void onLeftClick();
+    void onRightClick();
     void onButtonOkLongPress();
 
-    // Helper to update buffer values
-    void updateStatBuffers();
+    void drawMechanicalBorders(Renderer& renderer);
+    void drawRotatingGear(int cx, int cy, float angle);
+    void drawCircularGauge(int cx, int cy, int radius, int value, int maxVal, const unsigned char* icon);
+    void drawTextStat(int x, int y, const char* label, const char* value, const unsigned char* icon);
+    void drawPaginationDots(Renderer& renderer);
+
+    void drawPage(Renderer& renderer, GameStats* gs, int pageIndex, int offsetX);
+    void drawPage0(Renderer& renderer, GameStats* gs, int offsetX);
+    void drawPage1(Renderer& renderer, GameStats* gs, int offsetX);
+    void drawPage2(Renderer& renderer, GameStats* gs, int offsetX);
 };
+
+#endif // STATS_SCENE_H

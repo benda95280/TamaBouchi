@@ -1,8 +1,8 @@
-// --- START OF FILE src/SceneMain/IconInfo.h ---
 #ifndef ICON_INFO_H
 #define ICON_INFO_H
 
 #include <stdint.h>
+#include "../../Helper/GraphicAssetTypes.h" // For GraphicAssetData
 
 // --- MOVED IconAction enum definition HERE ---
 enum class IconAction {
@@ -21,18 +21,13 @@ enum class IconAction {
 // --- END MOVED ---
 
 struct IconInfo {
-    const unsigned char* bitmap;
+    const GraphicAssetData* asset = nullptr;
     IconAction action; 
     int x; // X position on screen
     int y; // Y position RELATIVE TO THE TOP OF ITS MENU BAR
 
-    // Default arguments now work as IconAction is fully defined above
-    IconInfo(const unsigned char* bmp = nullptr, IconAction act = IconAction::NONE, int iconX = -1, int iconY = -1)
-        : bitmap(bmp), action(act), x(iconX), y(iconY) {}
-
-    IconInfo(); 
-
+    IconInfo(const GraphicAssetData* assetData = nullptr, IconAction act = IconAction::NONE, int iconX = -1, int iconY = -1)
+        : asset(assetData), action(act), x(iconX), y(iconY) {}
 };
 
 #endif // ICON_INFO_H
-// --- END OF FILE src/SceneMain/IconInfo.h ---

@@ -1,0 +1,13 @@
+{
+  "name": "testgame-web-assets",
+  "version": "1.0.0",
+  "description": "Build script for minifying and gzipping web assets for ESP32",
+  "main": "Build-WebAssets.js",
+  "scripts": {
+    "build": "node Build-WebAssets.js"
+  },
+  "dependencies": {
+    "html-minifier-terser": "^7.2.0",
+    "@gfx/zopfli": "^1.0.15"
+  }
+}

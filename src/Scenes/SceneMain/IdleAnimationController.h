@@ -6,6 +6,8 @@
 #include "../../Helper/PathGenerator.h"       // Needs PathGenerator definition
 #include "Renderer.h"                         // Needs Renderer definition
 #include "../../DebugUtils.h"
+#include "../../Helper/FastRNG.h"
+
 class IdleAnimationController
 {
 public:
@@ -24,8 +26,11 @@ public:
         SNOOZE_2
     };
 
-    IdleAnimationController(Renderer &renderer, CharacterManager *charMgr, PathGenerator *pathGen);
+    IdleAnimationController();
+    IdleAnimationController(Renderer &renderer, CharacterManager *charMgr, PathGenerator *pathGen, FastRNG* rng = nullptr);
     ~IdleAnimationController();
+
+    void init(Renderer &renderer, CharacterManager *charMgr, PathGenerator *pathGen, FastRNG* rng = nullptr);
 
     void startRandomIdleAnimation(unsigned long currentTime, int targetX, int targetY);
     bool triggerSnoozeAnimation(unsigned long currentTime, int targetX, int targetY);
@@ -39,10 +44,11 @@ public:
     CurrentIdleAnimType getActiveAnimationType() const { return _activeAnimType; }
 
 private:
-    Renderer &_renderer;
+    Renderer *_renderer;
     CharacterManager *_characterManager;
     PathGenerator *_pathGenerator; // Pointer, as MainScene owns the instance
-    std::unique_ptr<Animator> _currentAnimator;
+    FastRNG *_rng = nullptr;
+    Animator _currentAnimator;
 
     SnoozeStateInternal _snoozeState; // Use internal SnoozeState
     unsigned long _snoozeFrameEndTime;

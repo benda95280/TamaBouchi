@@ -1,14 +1,24 @@
+/* =========================================================================
+ * STAGE 3: THE JOURNEY WITHIN
+ * Goal: Navigate the currents and survive until the progress bar fills up.
+ * Overcome "Gates" by quickly matching the 3-button sequence shown.
+ * 
+ * Controls:
+ * - LEFT / RIGHT: Steer through the currents. Resist Rapids, push through Thickets.
+ * - OK: Speed Boost (Temporary dash to push through slow thicket zones).
+ * - QTE Gates: Press the sequence shown: '<' (LEFT), '>' (RIGHT), 'O' (OK).
+ * ========================================================================= */
+
 #ifndef JOURNEY_WITHIN_SCENE_H
 #define JOURNEY_WITHIN_SCENE_H
 
-#include "Scene.h"
+#include "PrequelSceneBase.h"
 #include "FastNoiseLite.h"
-#include "../../DialogBox/DialogBox.h"
 #include "../../Helper/EffectsManager.h"
 #include "../../ParticleSystem.h"
+#include "../../Helper/NoiseCache.h"
 #include <memory>
 #include <vector>
-#include "../../System/GameContext.h"
 
 // Forward Declarations
 class Renderer;
@@ -30,38 +40,38 @@ enum class QTEButton
     OK
 };
 
-class _3JourneyWithinScene : public Scene
+class _3JourneyWithinScene : public PrequelSceneBase
 {
 public:
     _3JourneyWithinScene();
     ~_3JourneyWithinScene() override;
 
-    // This is a scene-specific init, not an override of the base class.
-    void init(GameContext &context);
-    void onEnter() override;
-    void onExit() override;
-    void update(unsigned long deltaTime) override;
-    void draw(Renderer &renderer) override; 
-
-    DialogBox *getDialogBox() override { return _dialogBox.get(); }
+    void onSceneInit() override;
+    void onSceneEnter() override;
+    void onSceneExit() override;
+    void onSceneUpdate(unsigned long deltaTime) override;
+    void onSceneDraw(Renderer& renderer) override;
+    void registerSceneInputs() override;
+    
+    void onStageComplete() override;
 
 private:
     // --- Constants ---
     static constexpr float PLAYER_RADIUS = 3.0f;
     static constexpr float TARGET_PROGRESS = 1000.0f;
-    static constexpr float PROGRESS_PER_SECOND_BASE = 10.0f;
+    static constexpr float PROGRESS_PER_SECOND_BASE = 30.0f;
     static constexpr float DRAG_FACTOR = 0.96f;
-    static constexpr float CALM_FORCE_MAGNITUDE = 0.025f;
-    static constexpr float CALM_STEER_FORCE = 0.06f;
-    static constexpr float THICKET_MOVE_SPEED = 0.4f;
+    static constexpr float CALM_FORCE_MAGNITUDE = 0.08f;
+    static constexpr float CALM_STEER_FORCE = 0.4f;
+    static constexpr float THICKET_MOVE_SPEED = 2.0f;
     static constexpr float THICKET_ROTATE_SPEED_DEG = 3.5f;
     static constexpr float THICKET_DRAG = 0.88f;
-    static constexpr float RAPID_FORCE_MAGNITUDE = 0.11f;
+    static constexpr float RAPID_FORCE_MAGNITUDE = 0.3f;
     static constexpr float RAPID_RESIST_FORCE = 0.05f;
     static constexpr float RAPID_COLLISION_VELOCITY_THRESHOLD = 0.2f;
     static constexpr unsigned long BOOST_DURATION_MS = 350;
     static constexpr unsigned long BOOST_COOLDOWN_MS = 1200;
-    static constexpr float BOOST_FORCE_MAGNITUDE = 0.18f;
+    static constexpr float BOOST_FORCE_MAGNITUDE = 1.2f;
     static constexpr float BOOST_NUDGE_THICKET = 1.2f;
     static constexpr int GATE_COUNT = 2;
     static const float _gatePositions[GATE_COUNT]; 
@@ -80,6 +90,16 @@ private:
     FastNoiseLite _zoneNoise;
     FastNoiseLite _currentNoise;
     FastNoiseLite _thicketElementNoise;
+    
+    // Optimization: Noise maps
+    #include "GlobalMappings.h"
+    static constexpr int NOISE_MAP_W = SCREEN_WIDTH / 2;
+    static constexpr int NOISE_MAP_H = SCREEN_HEIGHT / 2;
+    NoiseCache<NOISE_MAP_W, NOISE_MAP_H> _zoneCache;
+    NoiseCache<NOISE_MAP_W, NOISE_MAP_H> _currentCache;
+    NoiseCache<NOISE_MAP_W, NOISE_MAP_H> _thicketCache;
+    void updateNoiseMaps();
+
     float _noiseOffsetX = 0.0f;
     float _noiseOffsetY = 0.0f;
     float _backgroundScrollX = 0.0f;
@@ -108,14 +128,6 @@ private:
     unsigned long _qteStepStartTime = 0;
     unsigned long _gateAnimEndTime = 0;
 
-    std::unique_ptr<DialogBox> _dialogBox;
-    std::unique_ptr<EffectsManager> _effectsManager;
-    std::unique_ptr<ParticleSystem> _particleSystem;
-    bool _instructionsShown = false;
-
-    // Scene-specific context pointer
-    GameContext* _gameContext = nullptr;
-
     void updateCurrentRiding(unsigned long currentTime, float dt);
     void updateThicketNavigation(unsigned long currentTime, float dt);
     void updateRapidCurrent(unsigned long currentTime, float dt);
@@ -131,7 +143,6 @@ private:
     void triggerGate(int gateIndex, unsigned long currentTime);
     void generateQTESequence();
     void handleQTEInput(QTEButton pressedButton);
-    bool handleDialogKeyPress(uint8_t keyCode);
 
     void handleButton1(unsigned long currentTime);
     void handleButton2(unsigned long currentTime);

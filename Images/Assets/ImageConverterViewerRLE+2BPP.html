@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Visualiseur d'images RLE 2bpp</title>
+    <style>
+        body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background-color:#f0f2f5;color:#1c1e21;display:flex;flex-direction:column;align-items:center;padding:2rem;margin:0}h1{color:#333}#container{background-color:#fff;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.1);padding:2rem;text-align:center;max-width:800px}input[type=file]{margin-bottom:1.5rem;padding:.5rem}#image-display{margin-top:1rem;background-image:linear-gradient(45deg,#ccc 25%,transparent 25%),linear-gradient(135deg,#ccc 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#ccc 75%),linear-gradient(135deg,transparent 75%,#ccc 75%);background-size:20px 20px;background-position:0 0,10px 0,10px -10px,0 10px;border:1px solid #ddd;display:inline-block}canvas{display:block;image-rendering:pixelated;image-rendering:-moz-crisp-edges;image-rendering:crisp-edges;width:300px;height:auto}#info{margin-top:1.5rem;color:#606770;text-align:left;background-color:#f9f9f9;padding:1rem;border-radius:6px;border:1px solid #eee}#error{color:#d93025;font-weight:700;margin-top:1rem}
+    </style>
+</head>
+<body>
+
+    <div id="container">
+        <h1>Visualiseur d'images RLE .rle2bpp</h1>
+        <p>Sélectionnez un fichier converti pour l'afficher.</p>
+        <input type="file" id="fileInput" accept=".rle2bpp,.2bpp">
+        <div id="image-display"><canvas id="canvas"></canvas></div>
+        <div id="info"></div>
+        <div id="error"></div>
+    </div>
+
+    <script>
+        document.getElementById('fileInput').addEventListener('change', handleFileSelect, false);
+
+        const colorPalette =[
+            "rgba(0, 0, 0, 1)",        // 00: Black
+            "rgba(255, 255, 255, 1)",  // 01: White
+            "rgba(0, 0, 0, 0)",        // 10: Transparent
+            "rgba(255, 0, 255, 1)"     // 11: Reserved (Magenta)
+        ];
+
+        function handleFileSelect(event) {
+            const file = event.target.files[0]; if (!file) { return; }
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const content = e.target.result;
+                const infoDiv = document.getElementById('info');
+                const errorDiv = document.getElementById('error');
+                infoDiv.innerHTML = ''; errorDiv.textContent = '';
+                
+                try {
+                    const lines = content.split(/\r?\n/);
+                    let width = null, height = null, path = null, dataStartIndex = 0;
+                    
+                    for (let i = 0; i < lines.length; i++) {
+                        const line = lines[i].trim();
+                        if (line.startsWith('//')) {
+                            const widthMatch = line.match(/WIDTH:\s*(\d+)/i);
+                            const heightMatch = line.match(/HEIGHT:\s*(\d+)/i);
+                            const pathMatch = line.match(/PATH:(.*)/i);
+                            if (widthMatch) width = parseInt(widthMatch[1], 10);
+                            if (heightMatch) height = parseInt(heightMatch[1], 10);
+                            if (pathMatch) path = pathMatch[1].trim();
+                        } else if (line) { dataStartIndex = i; break; }
+                        
+                        if (i === lines.length - 1) { dataStartIndex = i + 1; }
+                    }
+                    
+                    if (width === null || height === null) { throw new Error("Format invalide. WIDTH/HEIGHT non trouvé."); }
+                    
+                    const hexDataString = lines.slice(dataStartIndex).join('');
+                    const pixelData = hexDataString.replace(/0x/g, '').replace(/\s/g, '').split(',').filter(v => v).map(hex => parseInt(hex, 16));
+                    
+                    infoDiv.innerHTML = `<b>Largeur :</b> ${width}px<br><b>Hauteur :</b> ${height}px<br><b>Taille Flash :</b> ${pixelData.length} octets`;
+                    if (path) { infoDiv.innerHTML += `<br><b>Chemin (PATH) :</b> ${path}`; }
+                    
+                    renderImage(pixelData, width, height);
+                } catch (err) { 
+                    errorDiv.textContent = 'Erreur : ' + err.message; 
+                    console.error(err); 
+                }
+            };
+            reader.onerror = function() { errorDiv.textContent = 'Erreur de lecture du fichier.'; };
+            reader.readAsText(file);
+        }
+
+        function renderImage(pixelData, width, height) {
+            const canvas = document.getElementById('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = width; canvas.height = height;
+            
+            const displayWidth = 512;
+            if (width > displayWidth) {
+                const ratio = displayWidth / width;
+                canvas.style.width = displayWidth + 'px'; canvas.style.height = (height * ratio) + 'px';
+            } else { 
+                canvas.style.width = width + 'px'; canvas.style.height = height + 'px'; 
+            }
+
+            // RLE Decoding Logic
+            let currentX = 0;
+            let currentY = 0;
+
+            // Clear canvas to ensure transparency renders correctly
+            ctx.clearRect(0, 0, width, height);
+
+            for (const byte of pixelData) {
+                // Extrait la couleur (2 bits de poids faible)
+                const colorIndex = byte & 0b11;
+                
+                // Extrait la longueur du run (6 bits de poids fort + 1)
+                const runLength = (byte >> 2) + 1;
+
+                // Dessine la ligne horizontale si elle n'est pas transparente
+                if (colorIndex !== 2) {
+                    ctx.fillStyle = colorPalette[colorIndex];
+                    ctx.fillRect(currentX, currentY, runLength, 1);
+                }
+
+                currentX += runLength;
+
+                // Saut de ligne garanti par l'encodeur (pas de run qui chevauche les lignes)
+                if (currentX >= width) {
+                    currentX = 0;
+                    currentY++;
+                }
+                
+                // Protection contre les dépassements
+                if (currentY >= height) break;
+            }
+        }
+    </script>
+</body>
+</html>

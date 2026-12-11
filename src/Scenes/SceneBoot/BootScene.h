@@ -1,9 +1,8 @@
 #pragma once
 
-#include "Scene.h"
+#include "../BaseGameScene.h"
 #include <Arduino.h> 
 #include <memory> 
-#include "../../System/GameContext.h" 
 
 #define PAW_OVERLAP_CHECK_TRIES 20
 #define MAX_PAWS 8
@@ -12,50 +11,40 @@
 class Renderer; 
 class EffectsManager; 
 
-struct PawPosition {
-    int x;
-    int y;
-};
-
-struct BootSceneConfig {
-    bool isWakingUp = false;
-    int sleepDurationMinutes = 0;
-};
-
-class BootScene : public Scene {
+class BootScene : public BaseGameScene {
 public:
-    BootScene();
-    ~BootScene() override; 
-    
-    // This is a scene-specific init, not an override of the base class.
-    void init(GameContext& context); 
-    void onEnter() override;
-    void onExit() override;
-    void update(unsigned long deltaTime) override;
-    void draw(Renderer& renderer) override; 
+    static const int PAW_WIDTH = 15;
+    static const int PAW_HEIGHT = 14;
+    static const unsigned char pawBitmap[];
 
-    void setConfig(const BootSceneConfig& config);
+    BootScene();
+    virtual ~BootScene();
+
+    // Scene lifecycle methods
+    virtual void onSceneInit() override;
+    virtual void onSceneEnter() override;
+    virtual void onSceneExit() override;
+    virtual void onSceneUpdate(unsigned long deltaTime) override;
+    virtual void onSceneDraw(Renderer& renderer) override;
+
+    // Removed setConfig to avoid dangling pointer issues with stack-allocated configs.
+    // BootScene now pulls directly from _gameContext->lastWakeUpInfo.
 
 private:
-    // Scene-specific context pointer
-    GameContext* _gameContext = nullptr;
-
-    std::unique_ptr<EffectsManager> _effectsManager; 
+    struct PawPosition {
+        int x;
+        int y;
+    };
 
     bool checkOverlap(int newX, int newY);
+
     unsigned long tickCounter;
     unsigned long lastPawTick;
     int pawsDrawn;
-    const int maxTicks = 60; 
     const int ticksPerPaw = 8;
+    const int maxTicks = 100;
+    PawPosition pawPositions[MAX_PAWS];
 
-    PawPosition pawPositions[MAX_PAWS]; 
-
-    static const unsigned char pawBitmap[];
-    static const int PAW_WIDTH = 13;
-    static const int PAW_HEIGHT = 14;
-
-    BootSceneConfig _sceneConfig; 
     bool _isWakingUp = false; 
     int _sleepDurationMinutes = 0; 
 

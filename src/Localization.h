@@ -3,6 +3,7 @@
 
 #include <stdint.h> 
 #include <stddef.h> 
+#include <array>
 
 // Define supported languages
 enum class Language : uint8_t {
@@ -79,11 +80,20 @@ enum class StringKey {
     WEATHER_AURORA,
     WEATHER_UNKNOWN,
 
+    // Moon Phases
+    MOON_NEW,
+    MOON_WAXING_CRESCENT,
+    MOON_FIRST_QUARTER,
+    MOON_WAXING_GIBBOUS,
+    MOON_FULL,
+    MOON_WANING_GIBBOUS,
+    MOON_LAST_QUARTER,
+    MOON_WANING_CRESCENT,
 
     _STRING_KEY_COUNT 
 };
 
-const char* const translations_en_arr[] = {
+constexpr auto translations_en_arr = std::to_array<const char*>({
     // ... (previous translations up to PREQUEL_STAGE4_INST_LINE3) ...
     "Stats", "Age", "Health", "Happy", "Dirty", "Sick", "Tired", "Weight", "Play", "Sleep", "Poop", "Hunger", "(Long OK=exit)",
     "None", "Cold", "Hot", "Diarrhea", "Vomit", "Headache", "Unknown",
@@ -123,10 +133,12 @@ const char* const translations_en_arr[] = {
     "Match target pattern above.",
     "L/R moves, OK no action yet.",
     // Weather Names
-    "Clear", "Sunny", "Cloudy", "Rainy", "Heavy Rain", "Snowy", "Heavy Snow", "Storm", "Rainbow", "Windy", "Fog", "Aurora", "Unknown"
-};
+    "Clear", "Sunny", "Cloudy", "Rainy", "Heavy Rain", "Snowy", "Heavy Snow", "Storm", "Rainbow", "Windy", "Fog", "Aurora", "Unknown",
+    // Moon Phases
+    "New Moon", "Waxing Crescent", "First Quarter", "Waxing Gibbous", "Full Moon", "Waning Gibbous", "Last Quarter", "Waning Crescent"
+});
 
-const char* const translations_fr_arr[] = {
+constexpr auto translations_fr_arr = std::to_array<const char*>({
     // ... (previous translations up to PREQUEL_STAGE4_INST_LINE3) ...
     "Stats", "Age", "Sante", "Bonheur", "Salete", "Malade", "Fatigue", "Poids", "Jeu", "Dodo", "Caca", "Faim", "(OK Long=sortir)",
     "Aucune", "Rhume", "Chaud", "Diarrhee", "Vomi", "Migraine", "Inconnue",
@@ -166,13 +178,15 @@ const char* const translations_fr_arr[] = {
     "Suivez le patron ci-dessus.",
     "G/D bouge, OK rien pour l'instant.",
     // Weather Names
-    "Degage", "Ensoleille", "Nuageux", "Pluvieux", "Forte Pluie", "Neigeux", "Fortes Neiges", "Orage", "Arc-en-ciel", "Venteux", "Brouillard", "Aurore", "Inconnu"
-};
+    "Degage", "Ensoleille", "Nuageux", "Pluvieux", "Forte Pluie", "Neigeux", "Fortes Neiges", "Orage", "Arc-en-ciel", "Venteux", "Brouillard", "Aurore", "Inconnu",
+    // Moon Phases
+    "Nouvelle lune", "Premier croissant", "Premier quartier", "Lune gibbeuse croissante", "Pleine lune", "Lune gibbeuse decroissante", "Dernier quartier", "Dernier croissant"
+});
 
-const char* const* const language_tables[] = {
-    translations_en_arr, 
-    translations_fr_arr, 
-};
+constexpr auto language_tables = std::to_array<const char* const*>({
+    translations_en_arr.data(), 
+    translations_fr_arr.data(), 
+});
 
 extern Language currentLanguage;
 inline const char* loc(StringKey key) {

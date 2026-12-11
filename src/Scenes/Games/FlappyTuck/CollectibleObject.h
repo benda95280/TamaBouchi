@@ -1,8 +1,7 @@
 #ifndef COLLECTIBLE_OBJECT_H
 #define COLLECTIBLE_OBJECT_H
 
-#include "GameObject.h"
-#include "../../../Helper/GraphicAssetTypes.h" // For GraphicAssetData
+#include "GameObjectBase.h"
 
 enum class CollectibleType {
     COIN,
@@ -11,30 +10,23 @@ enum class CollectibleType {
     // Add more power-up types here
 };
 
-class CollectibleObject : public GameObject {
+class CollectibleObject : public GameObjectBase {
 public:
-    CollectibleObject(float x, float y, CollectibleType type, const GraphicAssetData& asset);
+    CollectibleObject();
+    CollectibleObject(float x, float y, CollectibleType type, const GraphicAssetData* asset);
     virtual ~CollectibleObject() override = default;
 
+    virtual void spawn(float x, float y, CollectibleType type, const GraphicAssetData* asset);
+
     void update(int speed, unsigned long deltaTime) override;
-    void draw(Renderer& renderer) override;
-    bool isOffScreen() const override;
-    bool collidesWith(float birdX, float birdY, float birdRadius) const override;
-    
-    int getX() const override { return static_cast<int>(_x); }
-    int getWidth() const override { return _asset.width; }
-    int getHeight() const { return _asset.height; } // Added for consistency
+
+    // draw(), collidesWith(), isOffScreen(), getX(), getWidth() inherited from GameObjectBase
 
     CollectibleType getCollectibleType() const { return _type; }
     GameObjectType getGameObjectType() const override { return GameObjectType::COLLECTIBLE; }
 
-
 protected:
-    float _x, _y;
     CollectibleType _type;
-    GraphicAssetData _asset; // Store a copy of the asset data
-    int _currentFrame;
-    unsigned long _lastFrameUpdateTime;
 };
 
 #endif // COLLECTIBLE_OBJECT_H

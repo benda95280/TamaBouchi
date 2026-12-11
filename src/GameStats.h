@@ -1,45 +1,32 @@
+//// --- START OF FILE: src/GameStats.h
+
 #ifndef GAMESTATS_H
 #define GAMESTATS_H
 
 #include <Arduino.h>
 #include <Preferences.h>
 #include <algorithm>
+#include <atomic>
 #include "Localization.h"
-#include "Weather/WeatherTypes.h" // Include WeatherTypes enum
+#include "Scenes/SceneMain/Weather/WeatherTypes.h" // Include WeatherTypes enum
 
 // Define keys for Preferences
 #define PREF_STATS_NAMESPACE "TamaStats"
-#define PREF_KEY_RUN_TIME "runTime"
-#define PREF_KEY_PLAY_TIME_MIN "playTimeMin"
-#define PREF_KEY_AGE "age"
-#define PREF_KEY_WEIGHT "weight"
-#define PREF_KEY_HEALTH "health"
-#define PREF_KEY_HAPPY "happy"
-#define PREF_KEY_MONEY "money"
-#define PREF_KEY_POINTS "points"
-#define PREF_KEY_DIRTY "dirty"
-#define PREF_KEY_SICKNESS "sickness"
-#define PREF_KEY_SICKNESS_END_TIME "sicknessEnd"
-#define PREF_KEY_SLEEPING "sleeping"
-#define PREF_KEY_FATIGUE "fatigue"
-#define PREF_KEY_SLEEP_START_TIME "sleepStart"
-#define PREF_KEY_POOP_COUNT "poopCount" 
-#define PREF_KEY_HUNGER "hunger"
-#define PREF_KEY_LANGUAGE "language"
-#define PREF_KEY_WEATHER_TYPE "weather"
-#define PREF_KEY_WEATHER_NEXT_CHANGE "weatherNext"
-#define PREF_KEY_PREQUEL_STAGE "prequelStage" 
-#define PREF_KEY_FLAPPY_COINS "flappyCoins"         // <<< NEW KEY
-#define PREF_KEY_FLAPPY_HIGH_SCORE "flappyHiScore"  // <<< NEW KEY
+#define PREF_KEY_SAVE_BLOB "save_blob"
 
 
 // --- Game Logic Constants ---
 const uint8_t SLEEP_FATIGUE_THRESHOLD = 80; 
 const uint8_t WAKE_FATIGUE_THRESHOLD = 50;  
+const unsigned long GAME_DAY_DURATION_MS = 30 * 60 * 1000UL; // 30 minutes for a full day/night cycle
 
 // --- Age Stages Definition ---
 struct AgeStage { uint32_t minPoints; uint32_t ageValue; };
-static const AgeStage ageStages[] = { {0, 0}, {1000, 1}, {5000, 2} };
+static const AgeStage ageStages[] = { 
+    {.minPoints = 0, .ageValue = 0}, 
+    {.minPoints = 1000, .ageValue = 1}, 
+    {.minPoints = 5000, .ageValue = 2} 
+};
 static const size_t numAgeStages = sizeof(ageStages) / sizeof(ageStages[0]);
 
 // --- Sickness Enum ---
@@ -52,13 +39,52 @@ enum class PrequelStage : uint8_t {
     STAGE_1_AWAKENING_COMPLETE,
     STAGE_2_CONGLOMERATE_COMPLETE,      
     STAGE_3_JOURNEY_COMPLETE,           
-    STAGE_4_SHELLWEAVE_COMPLETE,        // <<< NEW STAGE COMPLETION FLAG
+    STAGE_4_SHELLWEAVE_COMPLETE,
     PREQUEL_FINISHED                    
 };
 const Language LANGUAGE_UNINITIALIZED = static_cast<Language>(255); 
 
+/**
+ * @brief Packed structure for optimized single-call NVS storage.
+ * All vital game state must be included here to minimize flash wear.
+ */
+struct __attribute__((packed)) SaveBlob {
+    uint32_t magic = 0x54414D41; // "TAMA"
+    uint32_t version = 1;
+    uint64_t accumulatedRunningTime = 0;
+    uint32_t playingTimeMinutes = 0;
+    uint16_t weight = 1000;
+    uint8_t _pad1[2]; // Explicit padding to replace compiler padding (uint32_t alignment)
+    uint32_t money = 0;
+    uint32_t points = 0;
+    uint8_t health = 100;
+    uint8_t happiness = 100;
+    uint8_t dirty = 0;
+    uint8_t fatigue = 0;
+    uint8_t hunger = 0;
+    uint8_t poopCount = 0;
+    Sickness sickness = Sickness::NONE;
+    uint8_t _pad2[7]; // Explicit padding before uint64_t remainingSicknessMs
+    uint64_t remainingSicknessMs = 0;
+    bool isSleeping = false;
+    uint8_t _pad3[7]; // Explicit padding before uint64_t elapsedSleepMs
+    uint64_t elapsedSleepMs = 0;
+    Language selectedLanguage = LANGUAGE_UNINITIALIZED;
+    WeatherType currentWeather = WeatherType::NONE;
+    uint8_t _pad4[2]; // Explicit padding before uint32_t remainingWeatherMs
+    uint32_t remainingWeatherMs = 0;
+    PrequelStage completedPrequelStage = PrequelStage::NONE;
+    uint8_t _pad5[3]; // Explicit padding before uint32_t backgroundSeed
+    uint32_t backgroundSeed = 0;
+    uint32_t flappyCoins = 0;
+    uint32_t flappyHighScore = 0;
+};
 
 struct GameStats {
+    // --- Global Maximum Constants (SSOT) ---
+    static const uint8_t STAT_MAX_GENERAL = 100;
+    static const uint8_t STAT_MAX_POOP = 3;
+
     // --- Member Variables ---
     unsigned long runningTime = 0;
     uint32_t playingTimeMinutes = 0;
@@ -80,15 +106,36 @@ struct GameStats {
     WeatherType currentWeather = WeatherType::NONE;
     unsigned long nextWeatherChangeTime = 0;
     PrequelStage completedPrequelStage = PrequelStage::NONE; 
-    uint32_t FlappyTuckCoins = 0;         // <<< NEW MEMBER
-    uint32_t FlappyTuckHighScore = 0;     // <<< NEW MEMBER
+    uint32_t backgroundSeed = 0;
+    uint32_t FlappyTuckCoins = 0;
+    uint32_t FlappyTuckHighScore = 0;
     // --- End Member Variables ---
 
+    // Fractional residue for stat accumulation to prevent rounding loss
+    float healthResidue = 0.0f;
+    float happinessResidue = 0.0f;
+    float fatigueResidue = 0.0f;
+    float hungerResidue = 0.0f;
+    float dirtyResidue = 0.0f;
+
+    // Atomic flags for thread-safe updates from async tasks (e.g. WebServer)
+    std::atomic<bool> _pendingTimeUpdate{false};
+    float _pendingTimeFraction = 0.0f;
+
+    // Volatile Time Freeze State
+    bool isTimeFrozen = false;
+    unsigned long timeFrozenAtMs = 0;
+    unsigned long totalFrozenTimeMs = 0;
+
+    [[nodiscard]] bool isDirty() const { return _isDirty; }
+    void markDirty() { _isDirty = true; }
+
 private:
+    bool _isDirty = false;
     // --- Private Helpers ---
     void updateAgeBasedOnPoints();
     void updateGlobalLanguage();
-    void checkAndApplyConsequences(); // <<< NEW
+    void checkAndApplyConsequences();
     // --- End Private Helpers ---
 
 public:
@@ -107,29 +154,36 @@ public:
     void setDirty(uint8_t value);
     void setFatigue(uint8_t value);
     void setHunger(uint8_t value);
-    void setSickness(Sickness value, unsigned long durationMillis = 0);
-    void setIsSleeping(bool value);
-    void setPoopCount(uint8_t value);
+    void setSickness(Sickness value, unsigned long durationMillis = 0, bool autoSave = true);
+    void setIsSleeping(bool value, bool autoSave = true);
+    void setPoopCount(uint8_t value, bool autoSave = true);
     void setLanguage(Language value);
     void setWeather(WeatherType type, unsigned long nextChange);
-    void setCompletedPrequelStage(PrequelStage stage); 
+    void setCompletedPrequelStage(PrequelStage stage);
+    void toggleTimeFreeze();
+    void setTimeOfDay(float fraction);
     // --- End Stat Modifiers ---
 
     // --- Getters with Instantaneous Modifiers ---
-    uint8_t getModifiedHappiness() const;
-    uint8_t getModifiedFatigue() const;
-    uint8_t getModifiedDirty() const;
-    uint8_t getModifiedHealth() const;
+    [[nodiscard]] uint8_t getModifiedHappiness() const;
+    [[nodiscard]] uint8_t getModifiedFatigue() const;
+    [[nodiscard]] uint8_t getModifiedDirty() const;
+    [[nodiscard]] uint8_t getModifiedHealth() const;
+    [[nodiscard]] uint32_t getInGameDays() const;
+    [[nodiscard]] const char* getMoonPhaseString() const;
+    [[nodiscard]] unsigned long getActiveRuntimeMs() const;
     // --- End Getters ---
 
     // --- Status Checks & Info ---
-    const char* getSicknessString() const;
-    bool isSick() const;
-    bool updateSickness(unsigned long currentTime);
+    [[nodiscard]] const char* getSicknessString() const;
+    [[nodiscard]] bool isSick() const;
+    [[nodiscard]] bool updateSickness(unsigned long currentTime);
     // --- End Status Checks & Info ---
 
+    void processPendingUpdates();
+
     // --- Accumulated Stat Update Function ---
-    bool updateAccumulatedStats(unsigned long currentTime, unsigned long timeDeltaMinutes);
+    [[nodiscard]] bool updateAccumulatedStats(unsigned long currentTime, unsigned long timeDeltaMinutes);
 
 };
 

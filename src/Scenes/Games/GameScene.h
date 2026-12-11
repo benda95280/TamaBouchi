@@ -1,36 +1,29 @@
 #ifndef GAME_SCENE_H
 #define GAME_SCENE_H
 
-#include "Scene.h" 
-#include "../../DialogBox/DialogBox.h"
+#include "../BaseGameScene.h"
 #include <memory> 
 #include "../../System/GameContext.h" 
 
 // Forward Declarations
 class Renderer;
 
-class GameScene : public Scene {
+class GameScene : public BaseGameScene {
 public:
     GameScene();
     ~GameScene() override;
 
-    // This init is specific to GameScene and its children, it's not overriding the base Scene::init()
-    virtual void init(GameContext& context); 
+    void onSceneInit() override;
     void onEnter() override;
     void onExit() override;
 
-    void update(unsigned long deltaTime) override;
-    void draw(Renderer& renderer) override;
+    virtual void onSceneUpdate(unsigned long deltaTime) override;
+    virtual void onSceneDraw(Renderer& renderer) override;
 
     bool isFatigueDialogActive() const;
-    // The base GameScene now owns the dialog and handles key presses for it
-    DialogBox* getDialogBox() override { return _fatigueWarningDialog.get(); } 
-    bool handleDialogKeyPress(uint8_t keyCode);
+    bool handleDialogKeyPress(uint8_t keyCode) override;
 
 protected:
-    // GameScene and its derivatives now store their own context pointer.
-    GameContext* _gameContext = nullptr;
-
     void signalGameExit(bool completedSuccessfully = true, uint32_t pointsEarned = 0);
     virtual void onGamePausedByFatigue();
     virtual void onGameResumedFromFatiguePause();
@@ -50,8 +43,6 @@ private:
     bool _isPausedByFatigue;
     bool _lowFatigueWarningShown;
     bool _highFatigueWarningShown;
-
-    std::unique_ptr<DialogBox> _fatigueWarningDialog;
 
     void handleFatigueManagement(unsigned long currentTime);
     void showFatigueWarningDialog(uint8_t currentFatigue);

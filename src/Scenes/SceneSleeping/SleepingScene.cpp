@@ -1,16 +1,17 @@
 #include "SleepingScene.h"
-#include "SceneManager.h"
+#include "GlobalMappings.h"
+#include "SceneManager.h" 
 #include "InputManager.h"
 #include "Renderer.h"
 #include "GameStats.h"
 #include "Localization.h"
 #include <U8g2lib.h>
 #include "SerialForwarder.h"
-#include <cmath>
+#include <cmath> 
 #include "../../DebugUtils.h"
-#include "GEM_u8g2.h"
-#include "../../System/GameContext.h"
-#include "DrawColorGuard.h" 
+#include "DialogKeys.h" 
+#include "../../System/GameContext.h" 
+#include "../../Helper/AssetDrawer.h" // <<< NEW INCLUDE
 
 SleepingScene::SleepingScene() :
     _currentPhase(Phase::SLEEPING),
@@ -31,41 +32,25 @@ SleepingScene::SleepingScene() :
 }
 
 SleepingScene::~SleepingScene() {
-    debugPrint("SCENES", "SleepingScene destroyed.");
+    debugPrint(DebugFeature::SCENES, "SleepingScene destroyed.");
 }
 
-void SleepingScene::init(GameContext& context) { 
-    Scene::init(); 
-    _gameContext = &context;
-    debugPrint("SCENES", "SleepingScene::init");
-
-    if (!_gameContext || !_gameContext->renderer || !_gameContext->characterManager) {
-        debugPrint("SCENES", "ERROR: SleepingScene::init - Critical context members are null!");
-        return;
-    }
-
-    _dialogBox.reset(new DialogBox(*_gameContext->renderer)); 
-    _particleSystem.reset(new ParticleSystem(*_gameContext->renderer, _gameContext->defaultFont)); 
-    
-    _gameContext->inputManager->registerButtonListener(EDGE_Button::OK, EDGE_Event::CLICK, this, [this](){ 
-        if (handleDialogKeyPress(GEM_KEY_OK)) { return; }
-        this->onWakeUpAttemptPress(); 
-    });
+void SleepingScene::onSceneInit() { 
+    debugPrint(DebugFeature::SCENES, "SleepingScene::onSceneInit");
 }
 
-void SleepingScene::onEnter() {
-    debugPrint("SCENES", "SleepingScene::onEnter");
+void SleepingScene::registerSceneInputs() {
+    registerInput(EDGE_Button::OK, EDGE_Event::CLICK, [this]() { onWakeUpAttemptPress(); }, DLG_KEY_OK);
+}
 
-    if (!_gameContext || !_gameContext->characterManager || !_gameContext->gameStats || !_gameContext->renderer) {
-        debugPrint("SCENES", "ERROR: SleepingScene::onEnter - Critical context members are null!");
-        return;
-    }
+void SleepingScene::onSceneEnter() {
+    debugPrint(DebugFeature::SCENES, "SleepingScene::onSceneEnter");
 
     Renderer& renderer = *_gameContext->renderer;
     GraphicAssetData staticAsset;
     int charW = 32; 
     int charH = 32; 
-    if (_gameContext->characterManager->getGraphicAssetData(GraphicType::STATIC_IDLE, staticAsset) && staticAsset.isValid()) {
+    if (_gameContext->characterManager && _gameContext->characterManager->getGraphicAssetData(GraphicType::STATIC_IDLE, staticAsset) && staticAsset.isValid()) {
         charW = staticAsset.width;
         charH = staticAsset.height;
     }
@@ -73,46 +58,42 @@ void SleepingScene::onEnter() {
     _targetEggY = (renderer.getHeight() - charH) / 2;
     
     _currentPhase = Phase::SLEEPING;
-    _lastSleepIndicatorToggleTime = millis();
-    _lastFlyingZSpawnTime = millis();
-    if (_particleSystem) _particleSystem->reset();
-    if (_dialogBox) _dialogBox->close();
+    unsigned long currentTime = _gameContext->currentTime;
+    _lastSleepIndicatorToggleTime = currentTime;
+    _lastFlyingZSpawnTime = currentTime;
+    if (getParticleSystem()) getParticleSystem()->reset();
+    if (getDialogBox()) getDialogBox()->close();
 
     _currentFatigueBarDisplayValue = 0.0f;
     _fatigueBarAnimStartValue = 0.0f;
-    _targetFatigueBarDisplayValue = 100.0f - (float)_gameContext->gameStats->fatigue; 
-    _fatigueBarAnimStartTime = millis();
+    _targetFatigueBarDisplayValue = 100.0f - (float)_gameContext->gameStats->fatigue;
+    _fatigueBarAnimStartTime = currentTime;
     _isFatigueBarAnimating = true;
-    _fatigueBarPatternOffset = 0; 
-    _lastFatigueBarPatternUpdateTime = millis();
+    _fatigueBarPatternOffset = 0;
+    _lastFatigueBarPatternUpdateTime = currentTime;
 
     _fatigueBarY = renderer.getYOffset() + renderer.getHeight() - FATIGUE_BAR_HEIGHT - FATIGUE_BAR_Y_OFFSET;
     _fatigueBarVY = 0.0f;
     _wakeUpAnimationStartTime = 0;
 
-    debugPrintf("SCENES", "SleepingScene: Fatigue bar animation target: %.1f", _targetFatigueBarDisplayValue);
+    debugPrintf(DebugFeature::SCENES, "SleepingScene: Fatigue bar animation target: %.1f\r\n", _targetFatigueBarDisplayValue);
 }
 
-void SleepingScene::onExit() {
-    debugPrint("SCENES", "SleepingScene::onExit");
-    if (_particleSystem) _particleSystem->reset();
-    if (_dialogBox) _dialogBox->close();
+void SleepingScene::onSceneExit() {
+    debugPrint(DebugFeature::SCENES, "SleepingScene::onSceneExit");
+    if (getParticleSystem()) getParticleSystem()->reset();
     _isFatigueBarAnimating = false; 
-    if (_gameContext && _gameContext->inputManager) {
-        _gameContext->inputManager->unregisterAllListenersForScene(this);
-    }
 }
 
-void SleepingScene::update(unsigned long deltaTime) {
+void SleepingScene::onSceneUpdate(unsigned long deltaTime) {
     unsigned long currentTime = millis();
 
-    if (!_gameContext || !_gameContext->gameStats) return;
     GameStats* gameStats = _gameContext->gameStats;
 
     if (_currentPhase == Phase::WAKING_UP) {
         _fatigueBarVY += BAR_GRAVITY;
         _fatigueBarY += _fatigueBarVY;
-        if (_particleSystem) _particleSystem->update(currentTime, deltaTime);
+        if (getParticleSystem()) getParticleSystem()->update(currentTime, deltaTime);
 
         if (currentTime >= _wakeUpAnimationStartTime + WAKE_UP_ANIMATION_DURATION_MS) {
             _gameContext->sceneManager->requestSetCurrentScene("MAIN");
@@ -124,8 +105,8 @@ void SleepingScene::update(unsigned long deltaTime) {
     updateSleepState(currentTime, deltaTime);
     
     float currentRestPercentage = 100.0f - (float)gameStats->fatigue;
-    if (!_isFatigueBarAnimating && std::abs(currentRestPercentage - _targetFatigueBarDisplayValue) > 0.5f) {
-        debugPrintf("SCENES", "SleepingScene: Fatigue changed. Animating bar from %.1f to %.1f.", _currentFatigueBarDisplayValue, currentRestPercentage);
+    if (!_isFatigueBarAnimating && fabsf(currentRestPercentage - _targetFatigueBarDisplayValue) > 0.5f) {
+        debugPrintf(DebugFeature::SCENES, "SleepingScene: Fatigue changed. Animating bar from %.1f to %.1f.\r\n", _currentFatigueBarDisplayValue, currentRestPercentage);
         _fatigueBarAnimStartValue = _currentFatigueBarDisplayValue;
         _targetFatigueBarDisplayValue = currentRestPercentage;
         _fatigueBarAnimStartTime = currentTime;
@@ -139,21 +120,21 @@ void SleepingScene::update(unsigned long deltaTime) {
         _fatigueBarPatternOffset = (_fatigueBarPatternOffset + 1) % (FATIGUE_BAR_PATTERN_STRIPE_WIDTH + FATIGUE_BAR_PATTERN_SPACING);
     }
 
-    if (_dialogBox && _dialogBox->isActive()) {
-        _dialogBox->update(currentTime);
-        if (_dialogBox->isTemporary()) { /* Allow background updates */ }
+    if (getDialogBox() && getDialogBox()->isActive()) {
+        getDialogBox()->update(currentTime);
+        if (getDialogBox()->isTemporary()) { /* Allow background updates */ }
         else { return; } 
     }
 
     if (!gameStats->isSleeping) {
-        debugPrint("SCENES", "SleepingScene: Detected wake up. Starting wake-up animation.");
+        debugPrint(DebugFeature::SCENES, "SleepingScene: Detected wake up. Starting wake-up animation.");
         _currentPhase = Phase::WAKING_UP;
         _wakeUpAnimationStartTime = currentTime;
         _fatigueBarVY = -1.5f; // Initial upward pop before falling
-        if (_particleSystem) {
-             _particleSystem->spawnParticle(
+        if (getParticleSystem()) {
+            getParticleSystem()->spawnParticle(
                 _targetEggX, _targetEggY, 0, -0.5f,
-                WAKE_UP_ANIMATION_DURATION_MS - 500, 'Z', u8g2_font_9x15_tf, 1
+                WAKE_UP_ANIMATION_DURATION_MS - 500, 'Z', FONT_LARGE, DrawMode::Solid
             );
         }
     }
@@ -180,31 +161,30 @@ void SleepingScene::updateSleepState(unsigned long currentTime, unsigned long de
         _lastSleepIndicatorToggleTime = currentTime;
     }
 
-    if (_particleSystem) {
+    if (getParticleSystem()) {
         if (_currentPhase == Phase::SLEEPING && currentTime - _lastFlyingZSpawnTime >= FLYING_Z_SPAWN_INTERVAL_MS) {
             _lastFlyingZSpawnTime = currentTime;
-            if (!_gameContext || !_gameContext->characterManager) return;
+            if (!_gameContext->characterManager) return;
 
             GraphicAssetData baseAsset;
             int charW = 32;
             if (_gameContext->characterManager->getGraphicAssetData(GraphicType::STATIC_IDLE, baseAsset) && baseAsset.isValid()) {
                 charW = baseAsset.width;
             }
-            float spawnX = _targetEggX + random(charW / 4, charW * 3 / 4);
+            float spawnX = _targetEggX + _gameContext->rng.next(charW / 4, charW * 3 / 4);
             float spawnY = _targetEggY - 5; 
-            float driftX = (float)random(-10, 11) / 100.0f * FLYING_Z_SPEED_X_VAR;
+            float driftX = _gameContext->rng.nextFloat(-0.1f, 0.11f) * FLYING_Z_SPEED_X_VAR;
 
-            _particleSystem->spawnParticle(
-                spawnX, spawnY, driftX, FLYING_Z_SPEED_Y,
-                FLYING_Z_LIFETIME_MS, 'z', u8g2_font_4x6_tf, 1
-            );
+getParticleSystem()->spawnParticle(
+    spawnX, spawnY, driftX, FLYING_Z_SPEED_Y,
+    FLYING_Z_LIFETIME_MS, 'z', FONT_SMALL, DrawMode::Solid
+);
         }
-        _particleSystem->update(currentTime, deltaTime);
+        getParticleSystem()->update(currentTime, deltaTime);
     }
 }
 
-void SleepingScene::draw(Renderer& renderer) { 
-    if (!_gameContext || !_gameContext->display) return; 
+void SleepingScene::onSceneDraw(Renderer& renderer) { 
     U8G2* u8g2 = _gameContext->display;
 
     u8g2->setDrawColor(1); 
@@ -212,78 +192,76 @@ void SleepingScene::draw(Renderer& renderer) {
     if (_currentPhase == Phase::SLEEPING) {
         drawSleepIndicator(renderer); 
     } else if (_currentPhase == Phase::WAKING_UP) {
-        if (_particleSystem) _particleSystem->draw();
+        if (getParticleSystem()) getParticleSystem()->draw();
     }
     drawFatigueBar(renderer);
-    if (_dialogBox && _dialogBox->isActive()) { _dialogBox->draw(); }
+    if (getDialogBox() && getDialogBox()->isActive()) { getDialogBox()->draw(); }
 }
 
 void SleepingScene::drawCharacter(Renderer& renderer) {
-    if (!_gameContext || !_gameContext->display || !_gameContext->characterManager) return; 
+    if (!_gameContext->characterManager) return; 
     U8G2* u8g2 = _gameContext->display;
     CharacterManager* characterManager = _gameContext->characterManager;
 
     GraphicAssetData baseAsset;
-    const unsigned char* bitmapToDraw = nullptr;
     if (characterManager->getGraphicAssetData(GraphicType::STATIC_IDLE, baseAsset) && baseAsset.isValid()) {
-        bitmapToDraw = baseAsset.bitmap;
+        AssetDrawer::draw(renderer, _targetEggX, _targetEggY, baseAsset);
     } else {
-        debugPrint("SCENES", "SleepingScene Warning: STATIC_IDLE character bitmap not available!");
-        return; 
+        debugPrint(DebugFeature::SCENES, "SleepingScene Warning: STATIC_IDLE character bitmap not available!");
     }
-    u8g2->setDrawColor(1); u8g2->setBitmapMode(0);   
-    u8g2->drawXBMP(renderer.getXOffset() + _targetEggX, renderer.getYOffset() + _targetEggY, baseAsset.width, baseAsset.height, bitmapToDraw);
 }
 
 void SleepingScene::drawSleepIndicator(Renderer& renderer) {
-    if (!_gameContext || !_gameContext->display || !_gameContext->characterManager) return; 
+    if (!_gameContext->characterManager) return; 
     U8G2* u8g2 = _gameContext->display;
     CharacterManager* characterManager = _gameContext->characterManager;
 
     GraphicAssetData baseAsset;
     if (!characterManager->getGraphicAssetData(GraphicType::STATIC_IDLE, baseAsset) || !baseAsset.isValid()) {
-        debugPrint("SCENES", "SleepingScene: Could not get base asset dimensions for sleep indicator.");
+        debugPrint(DebugFeature::SCENES, "SleepingScene: Could not get base asset dimensions for sleep indicator.");
         return;
     }
     const char* zChar1 = _sleepIndicatorState ? "z" : "Z";
     const char* zChar2 = _sleepIndicatorState ? "Z" : "z";
     int zX1 = _targetEggX - 6; int zY1 = _targetEggY + 3;
     int zX2 = _targetEggX + baseAsset.width - 2; int zY2 = _targetEggY + 6;
-    DrawColorGuard colorGuard(*u8g2, 1); // Set to white, restore on exit
-    u8g2->setFont(u8g2_font_5x7_tf);
+    uint8_t originalDrawColor = u8g2->getDrawColor(); 
+    u8g2->setFont(FONT_MEDIUM); u8g2->setDrawColor(1); 
     u8g2->drawStr(renderer.getXOffset() + zX1, renderer.getYOffset() + zY1, zChar1);
     u8g2->drawStr(renderer.getXOffset() + zX2, renderer.getYOffset() + zY2, zChar2);
-    if (_particleSystem) { _particleSystem->draw(); }
+    if (getParticleSystem()) { getParticleSystem()->draw(); }
+    u8g2->setDrawColor(originalDrawColor); 
 }
 
 void SleepingScene::drawFatigueBar(Renderer& renderer) {
-    if (!_gameContext || !_gameContext->display || !_gameContext->gameStats) return; 
     U8G2* u8g2 = _gameContext->display;
     
     int barX = renderer.getXOffset() + (renderer.getWidth() - FATIGUE_BAR_WIDTH) / 2;
-    int barY = static_cast<int>(round(_fatigueBarY)); 
+    int barY = static_cast<int>(roundf(_fatigueBarY)); 
     
     if (barY > renderer.getYOffset() + renderer.getHeight() || barY + FATIGUE_BAR_HEIGHT < renderer.getYOffset()) {
         return;
     }
 
-    int fillW = map(static_cast<long>(_currentFatigueBarDisplayValue), 0, 100, 0, FATIGUE_BAR_WIDTH - 2);
+    // FIX: Unified mapping bounds to GameStats globally defined limits
+    int fillW = map(static_cast<long>(_currentFatigueBarDisplayValue), 0, GameStats::STAT_MAX_GENERAL, 0, FATIGUE_BAR_WIDTH - 2);
     fillW = std::max(0, std::min(FATIGUE_BAR_WIDTH - 2, fillW));
-    DrawColorGuard colorGuard(*u8g2, 1); // Set to white, restore on exit
-
+    uint8_t originalDrawColor = u8g2->getDrawColor();
+    
+    u8g2->setDrawColor(1); 
     u8g2->drawRFrame(barX, barY, FATIGUE_BAR_WIDTH, FATIGUE_BAR_HEIGHT, FATIGUE_BAR_CORNER_RADIUS);
-
+    
     if (fillW > 0) {
         u8g2->drawRBox(barX + 1, barY + 1, fillW, FATIGUE_BAR_HEIGHT - 2, FATIGUE_BAR_CORNER_RADIUS > 0 ? FATIGUE_BAR_CORNER_RADIUS -1 : 0);
     }
-
+    
     if (fillW > 0) {
         u8g2->setClipWindow(barX + 1, barY + 1, barX + 1 + fillW, barY + 1 + FATIGUE_BAR_HEIGHT - 2);
-        u8g2->setDrawColor(0);
-
+        u8g2->setDrawColor(0); 
+        
         const int barInnerH = FATIGUE_BAR_HEIGHT - 2;
         const int patternCycle = FATIGUE_BAR_PATTERN_STRIPE_WIDTH + FATIGUE_BAR_PATTERN_SPACING;
-
+        
         for (int x_base = -barInnerH - patternCycle; x_base < fillW; x_base += patternCycle) {
             for (int i = 0; i < FATIGUE_BAR_PATTERN_STRIPE_WIDTH; ++i) {
                 int line_x_start = x_base + _fatigueBarPatternOffset + i;
@@ -294,22 +272,24 @@ void SleepingScene::drawFatigueBar(Renderer& renderer) {
                 u8g2->drawLine(line_x1, line_y1, line_x2, line_y2);
             }
         }
-
-        u8g2->setMaxClipWindow();
+        
+        u8g2->setMaxClipWindow(); 
     }
+    
+    u8g2->setDrawColor(originalDrawColor); 
 }
 
 void SleepingScene::onWakeUpAttemptPress() {
     if (_currentPhase != Phase::SLEEPING) {
-        debugPrintf("SCENES", "Ignoring wake up attempt, current phase is %d", (int)_currentPhase);
+        debugPrintf(DebugFeature::SCENES, "Ignoring wake up attempt, current phase is %d\r\n", (int)_currentPhase);
         return;
     }
     attemptToWakeUp();
 }
 
 void SleepingScene::attemptToWakeUp() {
-    if (!_gameContext || !_gameContext->gameStats || !_dialogBox || !_gameContext->sceneManager) { 
-        debugPrint("SCENES", "Error: Critical context members null in SleepingScene::attemptToWakeUp");
+    if (!getDialogBox() || !_gameContext->sceneManager) { 
+        debugPrint(DebugFeature::SCENES, "Error: Critical context members null in SleepingScene::attemptToWakeUp");
         return;
     }
     GameStats* gameStats = _gameContext->gameStats; 
@@ -317,21 +297,11 @@ void SleepingScene::attemptToWakeUp() {
     if (!gameStats->isSleeping) return; 
 
     if (gameStats->fatigue > WAKE_FATIGUE_THRESHOLD) {
-        debugPrintf("SCENES", "SleepingScene: Attempt wake FAILED (Fatigue %d > %d).",
+        debugPrintf(DebugFeature::SCENES, "SleepingScene: Attempt wake FAILED (Fatigue %d > %d).\r\n",
                    gameStats->fatigue, WAKE_FATIGUE_THRESHOLD);
-        _dialogBox->showTemporary(loc(StringKey::DIALOG_STILL_TOO_TIRED));
+        getDialogBox()->showTemporary(loc(StringKey::DIALOG_STILL_TOO_TIRED));
     } else {
-        debugPrint("SCENES", "SleepingScene: Attempt wake OK. Setting isSleeping to false.");
+        debugPrint(DebugFeature::SCENES, "SleepingScene: Attempt wake OK. Setting isSleeping to false.");
         gameStats->setIsSleeping(false);
     }
-}
-
-bool SleepingScene::handleDialogKeyPress(uint8_t keyCode) {
-    if (_dialogBox && _dialogBox->isActive()) {
-        if (keyCode == GEM_KEY_OK) {
-            _dialogBox->close();
-            return true;
-        }
-    }
-    return false;
 }

@@ -2,57 +2,64 @@
 #define SERIAL_FORWARDER_H
 
 #include <Arduino.h>
-#include <MycilaWebSerial.h> 
+#include <pgmspace.h>
+#include <Print.h>
 #include <stddef.h>          
-#include <freertos/FreeRTOS.h> // Required for portMUX_TYPE
-#include <freertos/task.h>     // Required for task synchronization primitives
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <freertos/stream_buffer.h>
+#include <freertos/semphr.h>
+#include <atomic>
 
-class HardwareSerial; // Forward declaration
+class HardwareSerial;
+class WebSerial;
 
-class SerialForwarder { 
+class SerialForwarder : public Print { 
 public:
-    // Constructor with optional HardwareSerial
+    // Increased buffer size to handle bursts of logs without blocking
     SerialForwarder(WebSerial* webSerial, HardwareSerial* hwSerial = nullptr);
     ~SerialForwarder();
     
-    // --- Convenience Output Methods ---
-    size_t print(const char* str);
-    size_t println(const char* str);
-    size_t println(); 
-    size_t printf(const char *format, ...) __attribute__((format(printf, 2, 3)));
+    // --- Print implementation ---
+    virtual size_t write(uint8_t character) override;
+    virtual size_t write(const uint8_t *buffer, size_t size) override;
+
+    // [NEW] Update the internal client count to enable/disable buffering
+    void updateClientCount(int count);
 
     // --- WebSerial Buffering Control ---
-    void flushWebSerial(); 
+    void flushWebSerial(); // Now just notifies the task
 
     // --- WebSerial Control ---
     void enableWebSerial(bool enable); 
 
-    HardwareSerial* getHardwareSerial() { return _hwSerial; } // Might be nullptr
-    WebSerial* getWebSerial() { return _webSerial; }
-
 private:
-    HardwareSerial* _hwSerial; // Can be nullptr
-    WebSerial* _webSerial;     // Should not be nullptr after constructor
-    bool _isValid;             // Flag to indicate if SerialForwarder is properly initialized
+    HardwareSerial* _hwSerial;
+    WebSerial* _webSerial;
+    bool _isValid;
     bool _webSerialEnabled;
     
-    // WebSerial buffering members
-    char _webSerialBuffer[1024]; 
-    size_t _webSerialBufferLen;
-    size_t _webSerialWarningMsgLen;
-    bool _pendingCriticalWarning; 
+    // [NEW] Track active clients to skip processing when 0
+    volatile int _activeClients = 0; 
+    
+    // Diagnostics for silent failures
+    std::atomic<uint32_t> _droppedBytes{0};
+    std::atomic<uint32_t> _allocFailures{0};
 
-    // Spinlock for critical sections
-    portMUX_TYPE _bufferMux = portMUX_INITIALIZER_UNLOCKED;
+    // FreeRTOS Stream Buffer replaces manual char arrays and mutexes
+    StreamBufferHandle_t _streamBuffer;
+    
+    // Background task handle
+    TaskHandle_t _flushTaskHandle = nullptr;
+    SemaphoreHandle_t _mutex = nullptr;
 
-    // Flags and timers for makeBuffer robustness
-    bool _webSerialMakeBufferFailedRecently;
-    unsigned long _lastMakeBufferFailTime;
-    static const unsigned long MAKE_BUFFER_RETRY_DELAY_MS = 5000; 
+    // Internal task function
+    static void flushTask(void* parameter);
 
-    // Private helper for buffering WebSerial data
-    void appendToWebSerialBuffer(const char* data, size_t len);
-    // Removed trySendPendingCriticalWarning as its logic is integrated
+    // Configuration
+    static const size_t BUFFER_CAPACITY = 8192; // Increased capacity
+    static const size_t MAX_PACKET_SIZE = 512; // Reduced to prevent AsyncTCP window exhaustion
+
 };
 
 #endif // SERIAL_FORWARDER_H

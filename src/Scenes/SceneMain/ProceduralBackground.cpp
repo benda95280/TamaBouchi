@@ -1,0 +1,607 @@
+#include "ProceduralBackground.h"
+#include <U8g2lib.h>
+#include <cmath>
+#include "DebugUtils.h"
+#include "../../GameStats.h"
+#include "Renderer.h"
+#include "../SceneMain/MainScene.h"
+#include <algorithm> // For std::sort
+#include "../../Helper/TrigUtils.h"
+#include "../../Helper/FastDraw.h"
+#include "../../Helper/Geometry.h"
+#include "../../GlobalMappings.h"
+
+namespace { // Anonymous namespace for local helper constants
+
+    // --- General ---
+    // TWO_PI_F is now in GlobalMappings.h
+
+    // --- AGE REQUIREMENTS (Set to 0 for dev/debug) ---
+    constexpr int TREE_AGE_REQUIREMENT   = 0;
+    constexpr int HERB_AGE_REQUIREMENT   = 0;
+    constexpr int ROCK_AGE_REQUIREMENT   = 0;
+    constexpr int FLOWER_AGE_REQUIREMENT = 0;
+    constexpr int LAKE_AGE_REQUIREMENT   = 0;
+    
+    // --- Object Generation Parameters ---
+    constexpr float OBJECT_PLACEMENT_THRESHOLD = 0.55f; // Density control
+    constexpr int MAX_PLACEMENT_RETRIES = 5;
+    
+    constexpr float TREE_TYPE_THRESHOLD   = 0.35f;  // 35%
+    constexpr float ROCK_TYPE_THRESHOLD   = 0.55f;  // 20%
+    constexpr float FLOWER_TYPE_THRESHOLD = 0.75f;  // 20%
+                                                  // Remaining 25% are herbs
+
+    constexpr float MIN_DEPTH_FACTOR = 0.1f;
+    constexpr float MIN_SCALE = 0.4f;
+    constexpr float MAX_SCALE = 1.2f;
+
+    // --- Constellation Definitions (6 hardcoded constellations) ---
+    const ConstellationPoint CONSTELLATION_1[] = {{0,0}, {3,4}, {8,2}, {12,5}};
+    const ConstellationPoint CONSTELLATION_2[] = {{0,5}, {5,5}, {2,2}, {6,0}};
+    const ConstellationPoint CONSTELLATION_3[] = {{2,0}, {0,6}, {5,8}, {8,4}};
+    const ConstellationPoint CONSTELLATION_4[] = {{0,0}, {2,5}, {7,7}, {5,2}, {10,3}};
+    const ConstellationPoint CONSTELLATION_5[] = {{10,0}, {5,2}, {0,0}, {3,5}};
+    const ConstellationPoint CONSTELLATION_6[] = {{0,8}, {3,4}, {8,3}, {11,0}};
+    const std::vector<const ConstellationPoint*> ALL_CONSTELLATIONS = {
+        CONSTELLATION_1, CONSTELLATION_2, CONSTELLATION_3, CONSTELLATION_4, CONSTELLATION_5, CONSTELLATION_6
+    };
+    const size_t CONSTELLATION_SIZES[] = {4, 4, 4, 5, 4, 4};
+
+    // [FIX 19] LUT for circle widths to eliminate sqrtf
+    struct CircleLUT {
+        uint8_t widths[17][33]; 
+
+        consteval CircleLUT() : widths{} {
+            for (int r = 1; r <= 16; ++r) {
+                int x_w = 0;
+                int y_w = r;
+                int d_w = 3 - 2 * r;
+                
+                while (x_w <= y_w) {
+                    widths[r][r + x_w] = y_w;
+                    widths[r][r - x_w] = y_w;
+                    widths[r][r + y_w] = x_w;
+                    widths[r][r - y_w] = x_w;
+                    
+                    if (d_w < 0) {
+                        d_w += 4 * x_w + 6;
+                    } else { 
+                        d_w += 4 * (x_w - y_w) + 10; 
+                        y_w--; 
+                    }
+                    x_w++;
+                }
+                
+                // Fill any inner gaps left by the algorithm boundary
+                uint8_t current_width = widths[r][r];
+                for (int y = r; y >= 0; --y) {
+                    if (widths[r][r + y] == 0 && y != r) {
+                        widths[r][r + y] = current_width;
+                        widths[r][r - y] = current_width;
+                    } else {
+                        current_width = widths[r][r + y];
+                    }
+                }
+            }
+        }
+    };
+    static constexpr CircleLUT CIRCLE_WIDTHS;
+
+    // --- Drawing Helper Functions for Clipping ---
+    
+    // Draws a filled circle, clipping any part that is below clipY
+    static void drawClippedFilledCircle(Renderer& renderer, int x, int y, int r, int clipY, float alpha = 1.0f) {
+        U8G2* u8g2 = static_cast<U8G2*>(renderer.getNativeDisplay());
+        if (!u8g2) return;
+
+        bool useLUT = (r <= 16);
+        for (int i = -r; i <= r; i++) {
+            int currentY = y + i;
+            // Prevent drawing below the ground line OR above the screen (fixing wrap-around)
+            if (currentY >= clipY || currentY < 0) {
+                continue;
+            }
+
+            int halfWidth = useLUT ? CIRCLE_WIDTHS.widths[r][i + r] : static_cast<int>(TrigUtils::fastSqrt((float)(r * r - i * i)));
+
+            if (alpha >= 1.0f) {
+                // FIX: Added +1 to span the full diameter correctly (left, center, right)
+                u8g2->drawHLine(renderer.getXOffset() + x - halfWidth, renderer.getYOffset() + currentY, halfWidth * 2 + 1);
+            } else if (alpha > 0.0f) {
+                // Dithered rendering for fading
+                for (int dx = -halfWidth; dx <= halfWidth; dx++) {
+                    int pixelX = x + dx;
+                    float pixelHash = (float)(abs(pixelX * 13 + currentY * 7) % 100) / 100.0f;
+                    if (pixelHash < alpha) {
+                        FastDraw::drawPixel(renderer.getXOffset() + pixelX, renderer.getYOffset() + currentY, DrawMode::Solid);
+                    }
+                }
+            }
+        }
+    }
+
+    // Draws a line, clipping any part that is below clipY or off-screen
+    static void drawClippedLine(Renderer& renderer, int x1, int y1, int x2, int y2, int clipY) {
+        // Use Cohen-Sutherland to properly clip the line to screen bounds AND the ground line
+        if (Geometry::clipLine(x1, y1, x2, y2, 0, 0, renderer.getWidth() - 1, clipY - 1)) {
+            U8G2* u8g2 = static_cast<U8G2*>(renderer.getNativeDisplay());
+            if (u8g2) {
+                u8g2->drawLine(renderer.getXOffset() + x1, renderer.getYOffset() + y1, 
+                               renderer.getXOffset() + x2, renderer.getYOffset() + y2);
+            }
+        }
+    }
+}
+
+// Definition for the static helper function
+float ProceduralBackground::lerp(float a, float b, float t) {
+    return a + t * (b - a);
+}
+
+bool ProceduralBackground::intersects(const Rect& r1, const Rect& r2) {
+    return (r1.x < r2.x + r2.w &&
+            r1.x + r1.w > r2.x &&
+            r1.y < r2.y + r2.h &&
+            r1.y + r1.h > r2.y);
+}
+
+
+ProceduralBackground::ProceduralBackground() : _context(nullptr) {
+    _noise.SetNoiseType(FastNoiseLite::NoiseType_Perlin);
+    _skyNoise.SetNoiseType(FastNoiseLite::NoiseType_Cellular);
+    _skyNoise.SetFrequency(0.2f);
+}
+
+ProceduralBackground::ProceduralBackground(GameContext& context) : ProceduralBackground() {
+    _context = &context;
+}
+
+void ProceduralBackground::init(GameContext& context, const Rect& charHomeRect) {
+    _context = &context;
+    if (!_context->gameStats || !_context->renderer) {
+        debugPrint(DebugFeature::SCENES, "ProceduralBackground Error: GameStats or Renderer not available during init.");
+        return;
+    }
+    
+    uint32_t seed = _context->gameStats->backgroundSeed;
+    _noise.SetSeed(seed);
+    _skyNoise.SetSeed(seed + 1);
+    debugPrintf(DebugFeature::SCENES, "ProceduralBackground initialized with seed: %u\r\n", seed);
+
+    _animationOffsetX = 0.0f;
+
+    // --- Pre-calculate Ground Line ---
+    int width = std::min((int)SCREEN_WIDTH, _context->renderer->getWidth());
+    for (int x = 0; x < width; ++x) {
+        float heightOffset = _noise.GetNoise(x * 0.1f, 0.0f) * 3.0f;
+        _groundOffsets[x] = static_cast<int8_t>(heightOffset);
+    }
+    
+    // Generate the trees, rocks, flowers, and lakes for the background
+    generateSceneObjects(charHomeRect);
+}
+
+void ProceduralBackground::generateSceneObjects(const Rect& charHomeRect) {
+    _activeSceneObjects.clear();
+    if (!_context || !_context->renderer || !_context->gameStats) return;
+
+    int screenW = _context->renderer->getWidth();
+    int screenH = _context->renderer->getHeight();
+    const int groundBaseY = screenH / 3;
+    int virtualWorldWidth = screenW;
+    unsigned int currentAge = _context->gameStats->age;
+    
+    debugPrintf(DebugFeature::SCENES, "Generating procedural objects (pooled) for age %u...\r\n", currentAge);
+    
+    FastNoiseLite placementNoise;
+    placementNoise.SetSeed(_context->gameStats->backgroundSeed + 2);
+    placementNoise.SetNoiseType(FastNoiseLite::NoiseType_Value);
+    
+    // --- Generate Lakes ---
+    int lakesPlaced = 0;
+    if (currentAge >= LAKE_AGE_REQUIREMENT) {
+        int numLakesTarget = static_cast<int>((placementNoise.GetNoise(1000.0f, 1000.0f) + 1.0f) * 1.5f);
+        if (numLakesTarget > MAX_LAKES) numLakesTarget = MAX_LAKES;
+        
+        for (int i = 0; i < numLakesTarget && lakesPlaced < MAX_LAKES; ++i) {
+            float x = (placementNoise.GetNoise((float)i * 50.f, 50.f) + 1.0f) * 0.5f * virtualWorldWidth;
+            float scale = lerp(0.8f, 1.2f, (placementNoise.GetNoise(x, 55.f) + 1.0f) * 0.5f);
+            float depth = lerp(0.0f, 0.2f, (placementNoise.GetNoise(x, 60.f) + 1.0f) * 0.5f);
+            
+            _lakePool[lakesPlaced].init(x, 0, depth, scale);
+            _activeSceneObjects.push_back(&_lakePool[lakesPlaced]);
+            lakesPlaced++;
+        }
+    }
+
+    // --- Generate Ground Objects ---
+    placementNoise.SetFrequency(0.1f);
+    int treesPlaced = 0;
+    int rocksPlaced = 0;
+    int flowersPlaced = 0;
+    int herbsPlaced = 0;
+
+    for (int x = 0; x < virtualWorldWidth; x += 8) {
+        float placementValue = (placementNoise.GetNoise((float)x, 1.0f) + 1.0f) * 0.5f;
+
+        if (placementValue > OBJECT_PLACEMENT_THRESHOLD) {
+            float objectTypeNoise = (placementNoise.GetNoise((float)x, 20.0f) + 1.0f) * 0.5f;
+            
+            SceneObject* tempObject = nullptr;
+            const char* typeStr = "Unknown";
+
+            float initialX = x + (placementNoise.GetNoise((float)x, 80.0f) * 8.0f);
+            float initialDepth = lerp(MIN_DEPTH_FACTOR, 1.0f, (placementNoise.GetNoise((float)x, 40.0f) + 1.0f) * 0.5f);
+            float initialScale = lerp(MIN_SCALE, MAX_SCALE, (placementNoise.GetNoise((float)x, 60.0f) + 1.0f) * 0.5f);
+
+            if (objectTypeNoise < TREE_TYPE_THRESHOLD && currentAge >= TREE_AGE_REQUIREMENT) {
+                if (treesPlaced < MAX_TREES) {
+                    _treePool[treesPlaced].init(initialX, 0, initialDepth, initialScale);
+                    tempObject = &_treePool[treesPlaced];
+                    typeStr = "Tree";
+                }
+            } else if (objectTypeNoise < ROCK_TYPE_THRESHOLD && currentAge >= ROCK_AGE_REQUIREMENT) {
+                if (rocksPlaced < MAX_ROCKS) {
+                    _rockPool[rocksPlaced].init(initialX, 0, initialScale, initialDepth);
+                    tempObject = &_rockPool[rocksPlaced];
+                    typeStr = "Rock";
+                }
+            } else if (objectTypeNoise < FLOWER_TYPE_THRESHOLD && currentAge >= FLOWER_AGE_REQUIREMENT) {
+                if (flowersPlaced < MAX_FLOWERS) {
+                    _flowerPool[flowersPlaced].init(initialX, 0, initialScale, initialDepth);
+                    tempObject = &_flowerPool[flowersPlaced];
+                    typeStr = "Flower";
+                }
+            } else if (currentAge >= HERB_AGE_REQUIREMENT) {
+                if (herbsPlaced < MAX_HERBS) {
+                    _herbPool[herbsPlaced].init(initialX, 0, initialScale, initialDepth);
+                    tempObject = &_herbPool[herbsPlaced];
+                    typeStr = "Herb";
+                }
+            }
+
+            if (tempObject) {
+                bool placed = false;
+                for (int retry = 0; retry < MAX_PLACEMENT_RETRIES; ++retry) {
+                    int screenY = groundBaseY + (tempObject->depth * (screenH - groundBaseY));
+                    int obj_x, obj_y, obj_w, obj_h;
+                    tempObject->getBoundingBox(tempObject->x, screenY, obj_x, obj_y, obj_w, obj_h);
+                    Rect objRect = {.x = obj_x, .y = obj_y, .w = obj_w, .h = obj_h};
+
+                    if (!intersects(objRect, charHomeRect)) {
+                        _activeSceneObjects.push_back(tempObject);
+                        if (tempObject == &_treePool[treesPlaced]) treesPlaced++;
+                        else if (tempObject == &_rockPool[rocksPlaced]) rocksPlaced++;
+                        else if (tempObject == &_flowerPool[flowersPlaced]) flowersPlaced++;
+                        else if (tempObject == &_herbPool[herbsPlaced]) herbsPlaced++;
+                        
+                        placed = true;
+                        break;
+                    } else {
+                        tempObject->x = (placementNoise.GetNoise((float)x, (float)retry * 10.0f + 100.0f) + 1.0f) * 0.5f * screenW;
+                        tempObject->depth = lerp(MIN_DEPTH_FACTOR, 1.0f, (placementNoise.GetNoise((float)x, (float)retry * 10.0f + 110.0f) + 1.0f) * 0.5f);
+                    }
+                }
+            }
+        }
+    }
+
+    std::sort(_activeSceneObjects.begin(), _activeSceneObjects.end(), [](SceneObject* a, SceneObject* b) {
+        return a->depth < b->depth;
+    });
+
+    debugPrintf(DebugFeature::SCENES, "Generated %d final procedural objects using pools.\r\n", _activeSceneObjects.size());
+}
+
+void ProceduralBackground::generateNightSky(uint32_t inGameDay) {
+    if (!_context || !_context->gameStats || !_context->renderer) return;
+
+    uint32_t baseSeed = _context->gameStats->backgroundSeed;
+    uint32_t dailySeed = baseSeed + (inGameDay * 1337);
+
+    // Use FastRNG for deterministic but uniform distribution across the sky
+    FastRNG skyRNG(dailySeed);
+
+    int screenW = _context->renderer->getWidth();
+    int screenH = _context->renderer->getHeight();
+    const int groundBaseY = screenH / 3;
+
+    // --- Generate Stars ---
+    _starCount = 0;
+    for (int i = 0; i < 30; ++i) {
+        int x = skyRNG.next(0, screenW);
+        int y = skyRNG.next(0, groundBaseY);
+        float p = (float)((x * 37 + y * 17) % 100) / 100.0f;
+        if (_starCount < _stars.size()) {
+            _stars[_starCount++] = {.x = x, .y = y, .persistence = p};
+        }
+    }
+
+    // --- Generate Constellations ---
+    _chosenConstellationCount = skyRNG.next(0, 3); // 0, 1 or 2
+    int skyHeight = groundBaseY - 10;
+    
+    for (int i = 0; i < _chosenConstellationCount; ++i) {
+        _chosenConstellationIndices[i] = skyRNG.next(0, 6);
+        _constellationPositions[i] = {.x = (int)skyRNG.next(0, screenW - 20), .y = (int)skyRNG.next(0, skyHeight), .w = 20, .h = 15};
+    }
+
+    debugPrintf(DebugFeature::SCENES, "Regenerated sky for in-game day %u (Seed: %u)\r\n", inGameDay, dailySeed);
+}
+
+void ProceduralBackground::update(unsigned long currentTime, float windFactor) {
+    // --- Day Change Logic ---
+    if (_context && _context->gameStats) {
+        unsigned long totalRuntimeMs = _context->gameStats->getActiveRuntimeMs();
+        
+        // Shift the calculation by half a day so the "sky day index" changes at noon (0.5) 
+        // rather than midnight (0.0). This ensures the night sky (dusk to dawn) 
+        // remains exactly the same and fully supports immediate slider updates backwards/forwards.
+        uint32_t skyDay = (uint32_t)((totalRuntimeMs + (GAME_DAY_DURATION_MS / 2)) / GAME_DAY_DURATION_MS);
+        
+        if (skyDay != _currentGeneratedDay) {
+            generateNightSky(skyDay);
+            _currentGeneratedDay = skyDay;
+        }
+    }
+
+    // --- Ray Animation ---
+    if(currentTime - _lastSunRayUpdateTime > 50) {
+        _sunRayAnimationPhase += 0.025f; // Animation speed
+        if (_sunRayAnimationPhase > TWO_PI_F) _sunRayAnimationPhase -= TWO_PI_F;
+        _lastSunRayUpdateTime = currentTime;
+    }
+
+    // --- Celestial Cache (compute expensive trig and state once per update frame) ---
+    float timeOfDay = getTimeOfDay();
+    _cachedTimeOfDay = timeOfDay;
+
+    constexpr int screenW_val = SCREEN_WIDTH;
+    constexpr int screenH_val = SCREEN_HEIGHT;
+    constexpr int groundBaseY = screenH_val / 3;
+    constexpr int centerX = screenW_val / 2;
+    constexpr int centerY = groundBaseY; 
+    constexpr float radiusX = (float)screenW_val / 2.0f;
+    constexpr float radiusY = (float)groundBaseY;
+
+    // Sun trajectory
+    float cycleAngle = timeOfDay * TWO_PI_F;
+    float sunAngle = cycleAngle - (PI_F / 2.0f);
+    _cachedSunX = centerX - (int)roundf(TrigUtils::fastCos(sunAngle) * radiusX);
+    _cachedSunY = centerY - (int)roundf(TrigUtils::fastSin(sunAngle) * radiusY);
+
+    // Moon trajectory
+    uint32_t currentSkyDay = (_currentGeneratedDay != 0xFFFFFFFF) ? _currentGeneratedDay : 0;
+    float lunarPhaseFraction = (float)(currentSkyDay % 28) / 28.0f;
+    float nightProgress = 0.0f;
+    if (timeOfDay >= 0.75f) {
+        nightProgress = (timeOfDay - 0.75f) * 2.5f;
+    } else if (timeOfDay <= 0.15f) {
+        nightProgress = (timeOfDay + 0.25f) * 2.5f;
+    } else {
+        nightProgress = (timeOfDay > 0.5f) ? 0.0f : 1.0f; 
+    }
+    float startAngle = 40.0f * (PI_F / 180.0f);
+    float endAngle   = 160.0f * (PI_F / 180.0f);
+    float moonOffset = (lunarPhaseFraction * (PI_F / 6.0f)) - (PI_F / 12.0f);
+    float moonAngle = startAngle + (nightProgress * (endAngle - startAngle)) + moonOffset;
+    _cachedMoonX = centerX - (int)roundf(TrigUtils::fastCos(moonAngle) * radiusX);
+    _cachedMoonY = centerY - (int)roundf(TrigUtils::fastSin(moonAngle) * radiusY);
+
+    // Moon alpha
+    if (timeOfDay > 0.79f || timeOfDay < 0.15f) {
+        _cachedMoonAlpha = 1.0f;
+    } else if (timeOfDay >= 0.75f && timeOfDay <= 0.79f) {
+        _cachedMoonAlpha = (timeOfDay - 0.75f) * 25.0f;
+    } else if (timeOfDay >= 0.15f && timeOfDay <= 0.19f) {
+        _cachedMoonAlpha = 1.0f - ((timeOfDay - 0.15f) * 25.0f);
+    } else {
+        _cachedMoonAlpha = 0.0f;
+    }
+
+    // Stars & constellations visibility
+    if (timeOfDay < 0.19166f || timeOfDay > 0.85f) {
+        _cachedStarVisibility = 1.0f;
+    } else if (timeOfDay >= 0.19166f && timeOfDay <= 0.29166f) {
+        _cachedStarVisibility = 1.0f - (timeOfDay - 0.19166f) * 10.0f;
+    } else if (timeOfDay >= 0.75f && timeOfDay <= 0.85f) {
+        _cachedStarVisibility = (timeOfDay - 0.75f) * 10.0f;
+    } else {
+        _cachedStarVisibility = 0.0f;
+    }
+
+    // Glare calculations
+    float distToHorizon = fabsf((float)_cachedSunY - (float)groundBaseY);
+    if (distToHorizon < 12.0f && timeOfDay > 0.2f && timeOfDay < 0.8f) {
+        _cachedGlareIntensity = 1.0f - (distToHorizon * (1.0f / 12.0f));
+        _cachedGlareWidth = (int)(25.0f * _cachedGlareIntensity);
+        _cachedInvGlareWidth = (_cachedGlareWidth > 0) ? (1.0f / (float)_cachedGlareWidth) : 0.0f;
+    } else {
+        _cachedGlareIntensity = 0.0f;
+        _cachedGlareWidth = 0;
+        _cachedInvGlareWidth = 0.0f;
+    }
+
+    _cachedIsSunny = (_context && _context->gameStats && _context->gameStats->currentWeather == WeatherType::SUNNY);
+    if (_cachedIsSunny) {
+        float sunProgress = (timeOfDay - 0.25f) * 2.0f;
+        sunProgress = std::max(0.0f, std::min(1.0f, sunProgress));
+        if (sunProgress <= 0.5f) {
+            _cachedRayScale = 0.1f + (sunProgress * 2.0f) * 0.9f; 
+        } else {
+            _cachedRayScale = 1.0f - ((sunProgress - 0.5f) * 2.0f);
+        }
+        if (_cachedRayScale < 0.0f) _cachedRayScale = 0.0f;
+    } else {
+        _cachedRayScale = 0.0f;
+    }
+
+    if (!_context || !_context->renderer) return;
+    int screenW = _context->renderer->getWidth();
+
+    for (auto& obj : _activeSceneObjects) {
+        float scrolledX = obj->x;
+        if (scrolledX > -40 && scrolledX < screenW + 40) {
+            obj->update(currentTime, windFactor); 
+        }
+    }
+}
+
+float ProceduralBackground::getTimeOfDay() {
+    if (!_context || !_context->gameStats) return 0.25f;
+    unsigned long totalRuntimeMs = _context->gameStats->getActiveRuntimeMs();
+    return (float)(totalRuntimeMs % GAME_DAY_DURATION_MS) / (float)GAME_DAY_DURATION_MS;
+}
+
+void ProceduralBackground::drawBackgroundLayers(Renderer& renderer) {
+    U8G2* u8g2 = static_cast<U8G2*>(renderer.getNativeDisplay());
+    if (!u8g2) return;
+    
+    int screenH = renderer.getHeight();
+    const int groundBaseY = screenH / 3;
+
+    FastDraw::init(u8g2);
+    for (int x = 0; x < renderer.getWidth(); ++x) {
+        int8_t heightOffset = 0;
+        if (x < (int)_groundOffsets.size()) {
+            heightOffset = _groundOffsets[x];
+        }
+        FastDraw::drawPixel(renderer.getXOffset() + x, renderer.getYOffset() + groundBaseY + heightOffset, DrawMode::Solid);
+    }
+    
+    for (const auto& obj : _activeSceneObjects) {
+        float parallaxFactor = lerp(0.1f, 1.0f, obj->depth);
+        float scrolledX = obj->x - _animationOffsetX * parallaxFactor;
+        
+        int screenX = static_cast<int>(roundf(scrolledX));
+        
+        if (screenX > -40 && screenX < renderer.getWidth() + 40) {
+            int viewportHeight = screenH - groundBaseY;
+            int screenY = groundBaseY + (obj->depth * viewportHeight);
+            obj->draw(renderer, screenX, screenY);
+        }
+    }
+}
+
+void ProceduralBackground::drawForegroundLayers(Renderer& renderer) {
+}
+
+void ProceduralBackground::drawSkyAndCelestialBodies(Renderer& renderer) {
+    U8G2* u8g2 = static_cast<U8G2*>(renderer.getNativeDisplay());
+    int screenW = renderer.getWidth();
+    int screenH = renderer.getHeight();
+    const int groundBaseY = screenH / 3;
+    
+    int sunX = _cachedSunX;
+    int sunY = _cachedSunY;
+    const int sunRadius = 5;
+
+    int moonX = _cachedMoonX;
+    int moonY = _cachedMoonY;
+    const int moonRadius = 4;
+    float moonAlpha = _cachedMoonAlpha;
+
+    float starVisibility = _cachedStarVisibility;
+
+    if (starVisibility > 0.0f) {
+        FastDraw::init(u8g2);
+        // Draw Stars with stable pseudo-random thresholding
+        for (uint8_t i = 0; i < _starCount; ++i) {
+            const auto& star = _stars[i];
+            if (starVisibility > star.persistence) {
+                FastDraw::drawPixel(renderer.getXOffset() + star.x, renderer.getYOffset() + star.y, DrawMode::Solid);
+            }
+        }
+
+        // Draw Constellations with stable pseudo-random thresholding
+        for (size_t i = 0; i < _chosenConstellationCount; ++i) {
+            int idx = _chosenConstellationIndices[i];
+            const auto& pos = _constellationPositions[i];
+            const ConstellationPoint* points = ALL_CONSTELLATIONS[idx];
+            size_t numPoints = CONSTELLATION_SIZES[idx];
+
+            for (size_t j = 0; j < numPoints; ++j) {
+                int px = pos.x + points[j].x;
+                int py = pos.y + points[j].y;
+                float nodePersistence = (float)((px * 37 + py * 17) % 100) / 100.0f;
+                
+                if (starVisibility > nodePersistence) {
+                    FastDraw::drawPixel(renderer.getXOffset() + px, renderer.getYOffset() + py, DrawMode::Solid);
+                }
+                
+                if (j > 0 && starVisibility > 0.5f) {
+                    u8g2->drawLine(renderer.getXOffset() + pos.x + points[j-1].x, renderer.getYOffset() + pos.y + points[j-1].y,
+                                   renderer.getXOffset() + px,   renderer.getYOffset() + py);
+                }
+            }
+        }
+    }
+    
+    // Draw Sun only if its top is above the ground, then clip
+    if (sunY - sunRadius < groundBaseY && sunX > -20 - sunRadius && sunX < screenW + 20 + sunRadius) {
+        drawClippedFilledCircle(renderer, sunX, sunY, sunRadius, groundBaseY);
+        
+        // Horizon Sun Glare Effect
+        if (_cachedGlareIntensity > 0.0f) {
+            float glareIntensity = _cachedGlareIntensity;
+            int glareWidth = _cachedGlareWidth;
+            float invGlareWidth = _cachedInvGlareWidth;
+            
+            for (int x = sunX - glareWidth; x <= sunX + glareWidth; ++x) {
+                if (x >= 0 && x < (int)_groundOffsets.size()) {
+                    int groundY = groundBaseY + _groundOffsets[x];
+                    float xDistRatio = fabsf(x - sunX) * invGlareWidth;
+                    float drawProb = glareIntensity * (1.0f - xDistRatio);
+                    
+                    // Use bitwise mixing to eliminate diagonal banding artifacts
+                    uint32_t seed = (x * 73856093) ^ (groundY * 19349663);
+                    seed = (seed ^ (seed >> 16)) * 0x85ebca6b;
+                    // Bitwise masking
+                    float hash = (float)(seed & 0x3FF) * (1.0f / 1024.0f);
+                    if (hash < drawProb) {
+                        u8g2->drawPixel(renderer.getXOffset() + x, renderer.getYOffset() + groundY);
+                        // Subtle spill-over light
+                        if (hash < drawProb * 0.3f) {
+                            u8g2->drawPixel(renderer.getXOffset() + x, renderer.getYOffset() + groundY + 1);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (_cachedIsSunny) {
+            float rayScale = _cachedRayScale;
+            const int SUN_INNER_RADIUS = sunRadius + 2;
+            const int SUN_OUTER_RADIUS = sunRadius + static_cast<int>(10.0f * rayScale);
+            
+            for (int i = 0; i < 8; ++i) {
+                float angle = (TWO_PI_F * 0.125f) * i + _sunRayAnimationPhase;
+                float rayLengthVariation = (2.0f * TrigUtils::fastSin(_sunRayAnimationPhase * 2.5f + i * 0.7f)) * rayScale;
+
+                int x1 = sunX + static_cast<int>(roundf(TrigUtils::fastCos(angle) * SUN_INNER_RADIUS));
+                int y1 = sunY + static_cast<int>(roundf(TrigUtils::fastSin(angle) * SUN_INNER_RADIUS));
+                int x2 = sunX + static_cast<int>(roundf(TrigUtils::fastCos(angle) * (SUN_OUTER_RADIUS + rayLengthVariation)));
+                int y2 = sunY + static_cast<int>(roundf(TrigUtils::fastSin(angle) * (SUN_OUTER_RADIUS + rayLengthVariation)));
+                
+                drawClippedLine(renderer, x1, y1, x2, y2, groundBaseY);
+            }
+        } else {
+            static const float rayCos[8] = {1.0f, 0.7071f, 0.0f, -0.7071f, -1.0f, -0.7071f, 0.0f, 0.7071f};
+            static const float raySin[8] = {0.0f, 0.7071f, 1.0f, 0.7071f, 0.0f, -0.7071f, -1.0f, -0.7071f};
+
+            for(int i = 0; i < 8; ++i) {
+                int startX = sunX + static_cast<int>(rayCos[i] * 7);
+                int startY = sunY + static_cast<int>(raySin[i] * 7);
+                int endX = sunX + static_cast<int>(rayCos[i] * 10);
+                int endY = sunY + static_cast<int>(raySin[i] * 10);
+                drawClippedLine(renderer, startX, startY, endX, endY, groundBaseY);
+            }
+        }
+    }
+
+    // Draw Moon using spatial dithering for the fade effect.
+    if (moonAlpha > 0.0f && moonY - moonRadius < groundBaseY && moonX > -20 - moonRadius && moonX < screenW + 20 + moonRadius) {
+        drawClippedFilledCircle(renderer, moonX, moonY, moonRadius, groundBaseY, moonAlpha);
+    }
+}

@@ -1,0 +1,125 @@
+<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'><title>ESP OTA Update</title>
+<style>
+body{background-color:#2c2c2c;color:#eee;font-family:sans-serif;text-align:center;display:flex;justify-content:center;align-items:center;height:100vh;margin:0;}
+.container{background-color:#3c3c3c;padding:2rem;border-radius:8px;border:1px solid #555;box-shadow:0 4px 8px rgba(0,0,0,0.3);width:90%;max-width:500px;}
+h1{margin-top:0;}
+form{display:flex;flex-direction:column;align-items:center;width:100%;}
+input[type=file]{background-color:#4a4a4a;border:1px solid #555;padding:10px;border-radius:4px;margin-bottom:1rem;cursor:pointer;width:100%;box-sizing:border-box;}
+input[type=file]::file-selector-button{background-color:#5a5a5a;color:#eee;border:none;padding:8px 12px;border-radius:4px;cursor:pointer;margin-right:10px;}
+input[type=submit], button{background-color:#4CAF50;color:white;padding:12px 24px;border:none;border-radius:4px;cursor:pointer;font-size:1rem;transition:background-color 0.2s;}
+input[type=submit]:hover, button:hover{background-color:#45a049;}
+input[type=submit]:disabled{background-color:#555;cursor:not-allowed;}
+#progress-container{width:100%;background-color:#555;border-radius:4px;margin-top:1rem;overflow:hidden;display:none;}
+#progress-bar{width:0%;height:24px;background-color:#4CAF50;text-align:center;line-height:24px;color:white;transition:width 0.2s;}
+#status{margin-top:1rem;font-weight:bold;}
+.status-success{color:#2ecc71;}
+.status-error{color:#e74c3c;}
+.status-wait{color:#f39c12;}
+</style></head><body>
+<div class='container'>
+<div style='text-align:left;width:100%;margin-bottom:10px;'><a href='/' style='color:#aaa;text-decoration:none;font-size:24px;'>&#8592;</a></div>
+<h1>Firmware Update</h1>
+<form id='upload-form'><input type='file' name='update' id='file-input' accept='.bin' required><br>
+<input type='submit' value='Update' id='submit-btn'>
+</form>
+<div id='progress-container'><div id='progress-bar'>0%</div></div>
+<div id='status'></div>
+</div>
+<script>
+const form = document.getElementById('upload-form');
+const fileInput = document.getElementById('file-input');
+const submitBtn = document.getElementById('submit-btn');
+const pBar = document.getElementById('progress-bar');
+const pCont = document.getElementById('progress-container');
+const status = document.getElementById('status');
+let pollTimer;
+function waitForReboot() {
+  status.textContent = 'Device is rebooting... Waiting for connection...';
+  status.className = 'status-wait';
+  const pingTimer = setInterval(() => {
+    fetch('/stats')
+      .then(res => {
+        if (res.ok) {
+          clearInterval(pingTimer);
+          status.textContent = 'Update Complete! Reloading...';
+          status.className = 'status-success';
+          setTimeout(() => window.location.href='/', 1000);
+        }
+      })
+      .catch(e => { });
+  }, 2000);
+}
+function startPolling() {
+  pCont.style.display = 'block';
+  pollTimer = setInterval(() => {
+    fetch('/update_status')
+      .then(r => {
+        if(r.status === 403) return null;
+        return r.json();
+      })
+      .then(data => {
+        if (!data) return;
+        if (data.status === 'error') {
+          clearInterval(pollTimer);
+          status.textContent = 'Error: ' + data.error;
+          status.className = 'status-error';
+          submitBtn.disabled = false;
+          return;
+        }
+        if (data.status === 'success') {
+           clearInterval(pollTimer);
+           pBar.style.width = '100%'; pBar.textContent = '100%';
+           waitForReboot();
+           return;
+        }
+        if (data.total > 0) {
+           pBar.style.width = data.percent + '%';
+           pBar.textContent = data.percent + '%';
+        }
+      })
+      .catch(e => console.log('Poll error:', e));
+  }, 1000);
+}
+form.addEventListener('submit', function(e) {
+  e.preventDefault();
+  const file = fileInput.files[0];
+  if (!file) return;
+  submitBtn.disabled = true;
+  status.textContent = 'Preparing OTA...';
+  status.className = '';
+  
+  // STEP 1: PREPARE
+  fetch('/update_prepare').then(resp => {
+      if(resp.ok) {
+          status.textContent = 'Uploading and Flashing...';
+          const formData = new FormData();
+          formData.append('update', file);
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', '/update', true);
+          startPolling(); 
+          xhr.onload = function() {
+            if (xhr.status === 200) {
+               clearInterval(pollTimer);
+               pBar.style.width = '100%'; pBar.textContent = '100%';
+               waitForReboot();
+            } else {
+               clearInterval(pollTimer);
+               status.textContent = 'Upload Failed: ' + xhr.responseText;
+               status.className = 'status-error';
+               submitBtn.disabled = false;
+            }
+          };
+          xhr.onerror = function() { console.log('XHR Error'); };
+          xhr.send(formData);
+      } else {
+          status.textContent = 'Prepare Failed';
+          status.className = 'status-error';
+          submitBtn.disabled = false;
+      }
+  }).catch(err => {
+      status.textContent = 'Prepare Error: ' + err;
+      status.className = 'status-error';
+      submitBtn.disabled = false;
+  });
+});
+</script></body></html>

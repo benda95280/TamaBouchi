@@ -2,6 +2,7 @@
 #define DEEP_SLEEP_CONTROLLER_H
 
 #include <Arduino.h>
+#include <freertos/semphr.h>
 #include "../DebugUtils.h"
 #include "WakeUpInfo.h" // <<< INCLUDE NEW HEADER
 
@@ -14,13 +15,16 @@ class U8G2;
 
 class DeepSleepController {
 public:
-    DeepSleepController(U8G2* display); // U8G2 from context in Main.ino
+    static const uint32_t MAX_SLEEP_DURATION_SECONDS = 96 * 3600; // 96 Hours (Single Source of Truth)
 
-    WakeUpInfo processWakeUp(GameStats* gameStats); // GameStats passed directly for now
+    DeepSleepController(U8G2* display, SemaphoreHandle_t displayMutex); // U8G2 from context in Main.ino
+
+    [[nodiscard]] WakeUpInfo processWakeUp(GameStats* gameStats); // GameStats passed directly for now
     void goToSleep(bool forcedByCommand, int virtualDurationMin = 0);
 
 private:
     U8G2* _display; 
+    SemaphoreHandle_t _displayMutex;
 };
 
 #endif // DEEP_SLEEP_CONTROLLER_H

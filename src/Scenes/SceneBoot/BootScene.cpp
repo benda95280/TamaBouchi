@@ -1,4 +1,5 @@
 #include "BootScene.h"
+#include "GlobalMappings.h"
 #include "Renderer.h"
 #include <U8g2lib.h>
 #include <Arduino.h> 
@@ -28,18 +29,12 @@ BootScene::BootScene() :
     _isWakingUp(false), 
     _sleepDurationMinutes(0),
     _transitionRequested(false) 
-{}
-
-BootScene::~BootScene() {
-    debugPrint("SCENES", "BootScene destroyed.");
+{
+    _autoCreateDialog = false;
 }
 
-void BootScene::setConfig(const BootSceneConfig& config) {
-    _sceneConfig = config;
-    _isWakingUp = _sceneConfig.isWakingUp; 
-    _sleepDurationMinutes = _sceneConfig.sleepDurationMinutes; 
-    debugPrintf("SCENES", "BootScene: Config set - WakeUpMode: %s, SleepDuration: %d mins",
-               _isWakingUp ? "Waking" : "Booting", _sleepDurationMinutes);
+BootScene::~BootScene() {
+    debugPrint(DebugFeature::SCENES, "BootScene destroyed.");
 }
 
 bool BootScene::checkOverlap(int newX, int newY) {
@@ -52,22 +47,14 @@ bool BootScene::checkOverlap(int newX, int newY) {
     return false;
 }
 
-void BootScene::init(GameContext& context) { 
-    Scene::init(); 
-    _gameContext = &context;
-    debugPrint("SCENES", "BootScene::init");
-    
-    if (!_gameContext || !_gameContext->renderer) {
-        debugPrint("SCENES", "ERROR: BootScene::init - Critical context members (renderer) are null!");
-        return;
-    }
-    _effectsManager.reset(new EffectsManager(*_gameContext->renderer)); 
-    if (!_effectsManager) {
-        debugPrint("SCENES", "ERROR: BootScene::init - Failed to create EffectsManager!");
-    }
+void BootScene::onSceneInit() { 
+    debugPrint(DebugFeature::SCENES, "BootScene::onSceneInit");
 
-    _isWakingUp = _sceneConfig.isWakingUp;
-    _sleepDurationMinutes = _sceneConfig.sleepDurationMinutes;
+    // Fetch directly from the global context to avoid dangling pointer issues
+    if (_gameContext) {
+        _isWakingUp = _gameContext->lastWakeUpInfo.wasWakeUpFromDeepSleep;
+        _sleepDurationMinutes = _gameContext->lastWakeUpInfo.sleepDurationMinutes;
+    }
 
     tickCounter = 0;
     lastPawTick = 0;
@@ -75,61 +62,71 @@ void BootScene::init(GameContext& context) {
     _transitionRequested = false; 
     memset(pawPositions, 0, sizeof(pawPositions));
 
-    randomSeed(esp_random());
-    debugPrint("SCENES", "BootScene: Random seed set using esp_random().");
+    // Add entropy by mixing the pseudo-RNG with system timers and floating analog noise
+    uint32_t seed = esp_random() ^ micros() ^ analogRead(34);
+    randomSeed(seed);
+    if (_gameContext) {
+        _gameContext->rng.seed(seed);
+    }
+    debugPrint(DebugFeature::SCENES, "BootScene: Random seeds set using mixed entropy.");
 }
 
-void BootScene::onEnter() {
-    _isWakingUp = _sceneConfig.isWakingUp; 
-    _sleepDurationMinutes = _sceneConfig.sleepDurationMinutes;
-    debugPrintf("SCENES", "BootScene::onEnter - WakeUpMode: %s, SleepDuration: %d mins",
+void BootScene::onSceneEnter() {
+    // Fetch directly from the global context
+    if (_gameContext) {
+        _isWakingUp = _gameContext->lastWakeUpInfo.wasWakeUpFromDeepSleep;
+        _sleepDurationMinutes = _gameContext->lastWakeUpInfo.sleepDurationMinutes;
+    }
+
+    debugPrintf(DebugFeature::SCENES, "BootScene::onEnter - WakeUpMode: %s, SleepDuration: %d mins\r\n",
                _isWakingUp ? "Waking" : "Booting", _sleepDurationMinutes);
+
     tickCounter = 0;
     lastPawTick = 0;
     pawsDrawn = 0;
     _transitionRequested = false; 
-    if (_effectsManager) {
-        _effectsManager->resetFadeOut(); 
+    if (getEffectsManager()) {
+        getEffectsManager()->resetFadeOut(); 
     } else {
-        debugPrint("SCENES", "ERROR: BootScene::onEnter - _effectsManager is NULL!");
+        debugPrint(DebugFeature::SCENES, "ERROR: BootScene::onEnter - EffectsManager is NULL!");
     }
 }
 
-void BootScene::onExit() {
-    debugPrint("SCENES", "BootScene::onExit.");
+void BootScene::onSceneExit() {
+    debugPrint(DebugFeature::SCENES, "BootScene::onExit.");
     _transitionRequested = false; 
 }
 
 
-void BootScene::update(unsigned long deltaTime) {
+void BootScene::onSceneUpdate(unsigned long deltaTime) {
     if (_transitionRequested) return; 
 
-    if (!_gameContext || !_gameContext->renderer || !_effectsManager || !_gameContext->sceneManager || !_gameContext->prequelManager) { 
-        debugPrint("SCENES", "ERROR: BootScene::update - Critical context members are NULL!");
+    if (!getEffectsManager() || !_gameContext->sceneManager || !_gameContext->prequelManager) { 
+        debugPrint(DebugFeature::SCENES, "ERROR: BootScene::onSceneUpdate - Critical context members are NULL!");
         return;
     }
 
     unsigned long currentTime = millis();
-    _effectsManager->update(currentTime); 
+    getEffectsManager()->update(currentTime); 
 
-    if (_effectsManager->isFadeOutToBlackCompleted()) { 
-        debugPrint("SCENES", "BootScene: Fade out reported complete by EffectsManager. Determining next scene...");
-        String nextScene = _gameContext->prequelManager->getNextSceneNameAfterBootOrPrequel();
+    if (getEffectsManager()->isFadeOutComplete()) { 
+        debugPrint(DebugFeature::SCENES, "BootScene: Fade out reported complete by EffectsManager. Determining next scene...");
+        const char* nextScene = _gameContext->prequelManager->getNextSceneNameAfterBootOrPrequel();
         _gameContext->sceneManager->requestSetCurrentScene(nextScene); 
         _transitionRequested = true; 
         return; 
     }
 
-    if (_effectsManager->isFadingOutToBlack()) { 
+    if (getEffectsManager()->isFading()) { 
         return; 
     }
     
     tickCounter++;
 
     if (tickCounter >= maxTicks) {
-        if (!_effectsManager->isFadingOutToBlack()) { 
-            debugPrint("SCENES", "BootScene: Paw animation complete. Triggering fade out via EffectsManager.");
-            _effectsManager->triggerFadeOutToBlack(_fadeOutDurationMs);
+        if (!getEffectsManager()->isFading()) { 
+            debugPrint(DebugFeature::SCENES, "BootScene: Paw animation complete. Triggering fade out via EffectsManager.");
+            getEffectsManager()->triggerFadeOutToBlack(_fadeOutDurationMs);
         }
     } else { 
         if (pawsDrawn < MAX_PAWS && tickCounter >= lastPawTick + ticksPerPaw) {
@@ -150,9 +147,9 @@ void BootScene::update(unsigned long deltaTime) {
     }
 }
 
-void BootScene::draw(Renderer& renderer) { 
-    if (!_gameContext || !_gameContext->display || !_effectsManager) { 
-        debugPrint("SCENES", "ERROR: BootScene::draw - Critical context members are NULL!");
+void BootScene::onSceneDraw(Renderer& renderer) { 
+    if (!getEffectsManager()) { 
+        debugPrint(DebugFeature::SCENES, "ERROR: BootScene::onSceneDraw - EffectsManager is NULL!");
         return;
     }
     U8G2* u8g2 = _gameContext->display; 
@@ -167,7 +164,7 @@ void BootScene::draw(Renderer& renderer) {
     }
 
     const char* mainDisplayText = _isWakingUp ? loc(StringKey::BOOT_WAKING_UP) : loc(StringKey::BOOT_BOOTING);
-    u8g2->setFont(u8g2_font_5x7_tf); 
+    u8g2->setFont(FONT_MEDIUM); 
     int screenWidth = renderer.getWidth();
     int screenHeight = renderer.getHeight();
 
@@ -200,5 +197,5 @@ void BootScene::draw(Renderer& renderer) {
         u8g2->drawStr(renderer.getXOffset() + durationTextX, renderer.getYOffset() + durationTextY, durationStr);
     }
 
-    _effectsManager->drawFadeOutOverlay();
+    getEffectsManager()->drawFadeOverlay();
 }

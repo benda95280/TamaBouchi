@@ -1,22 +1,20 @@
 #pragma once
-#include "Scene.h"
+#include "../BaseGameScene.h"
 #include <vector>
 #include <memory>
-#include "espasyncbutton.hpp"
 #include "../../Animator.h"
 #include "character/CharacterManager.h"
-#include "../../Weather/WeatherManager.h"
-#include "FastNoiseLite.h"
+#include "Scenes/SceneMain/Weather/WeatherManager.h"
 #include "IconMenuManager.h"
-#include "../../DialogBox/DialogBox.h"
 #include "../../Helper/PathGenerator.h"
 #include "IdleAnimationController.h" 
-#include "../../System/GameContext.h" 
+#include "ProceduralBackground.h"
 
 // Forward Declarations
 class Renderer;
+struct GraphicAssetData;
 
-class MainScene : public Scene {
+class MainScene : public BaseGameScene {
 public:
     enum class AnimationPhase
     {
@@ -27,18 +25,16 @@ public:
 
     MainScene();
 
-    // This is a scene-specific init, not an override of the base class.
-    void init(GameContext& context); 
-    void update(unsigned long deltaTime) override;
-    void draw(Renderer& renderer) override;
-    void onEnter() override;
-    void onExit() override;
+    void onSceneInit() override;
+    void onSceneUpdate(unsigned long deltaTime) override;
+    void onSceneDraw(Renderer& renderer) override;
+    void onSceneEnter() override;
+    void onSceneExit() override;
+    void registerSceneInputs() override;
 
     bool triggerSnoozeAnimation();
     bool triggerLeanAnimation();
     bool triggerPathAnimation();
-
-    DialogBox *getDialogBox() override { return _dialogBox.get(); } 
 
 private:
     static const unsigned long FALLING_ANIMATION_DURATION_MS = 500;
@@ -47,34 +43,31 @@ private:
     static const int MENU_BAR_HEIGHT = IconMenuManager::ICON_HEIGHT + 2 * IconMenuManager::ICON_SPACING;
     static constexpr float MENU_ANIMATION_SPEED = 8.0f; 
 
-    std::unique_ptr<Animator> currentAnimation; 
+    Animator currentAnimation; 
     AnimationPhase currentPhase = AnimationPhase::PHASE_IDLE;
     int targetEggX = 0;
     int targetEggY = 0;
 
     unsigned long _nextIdleAnimTime = 0;
-    std::unique_ptr<IdleAnimationController> _idleAnimController; 
+    IdleAnimationController _idleAnimController; 
+    ProceduralBackground _proceduralBackground;
+    std::unique_ptr<WeatherManager> _weatherManager;
 
-    std::unique_ptr<IconMenuManager> _iconMenuManager;
+    IconMenuManager _iconMenuManager;
     bool showMenus = false;
     float _topMenuYCurrent;
     float _bottomMenuYCurrent;
     float _topMenuYTarget;
     float _bottomMenuYTarget;
 
-    std::unique_ptr<DialogBox> _dialogBox;
     bool _isFirstEntry = true;
-
-    FastNoiseLite _noise;
     
-    // Scene-specific context pointer
-    GameContext* _gameContext = nullptr;
-
     void scheduleNextIdleAnimation(unsigned long currentTime);
     void handleMenuAction(IconAction action);
     void drawSicknessOverlay(Renderer &renderer);
     void attemptToSleep();
     void updateMenuAnimations(float dt); 
+    void drawCharacter(Renderer& renderer);
 
     void onLeftClick();
     void onRightClick();

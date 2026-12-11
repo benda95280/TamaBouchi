@@ -1,34 +1,33 @@
 #pragma once
 
 #include <vector>
-#include <memory> 
 #include "../GameScene.h" 
 #include "GameObject.h"
+#include "Pipe.h"
 #include "FlappyTuckGraphics.h" 
 #include "CollectibleObject.h"  
-#include "EnemyObject.h"        
-#include "../../../System/GameContext.h" 
+#include "EnemyObject.h"
+#include "FlyingEnemy.h"
+#include "../../../System/GameContext.h"
+#include "../../../GlobalMappings.h"
 
 // Constants (can remain here or be moved if shared)
-#define SCREEN_WIDTH 128 
-#define SCREEN_HEIGHT 64 
 #define BIRD_RADIUS 2
+static constexpr float BIRD_START_X_RATIO = 0.08f; // ~10px out of 128px screen width
 
 // Forward declare specific game object types
 class Pipe;
-class Coin;
-class PowerUpItem;
 class FlyingEnemy;
 
 
 class FlappyTuckScene : public GameScene { 
 public:
     FlappyTuckScene(); 
-    // init is not overriding the base Scene::init(), it's a specific initializer for this scene.
-    void init(GameContext& context); 
+    void onSceneInit() override;
     void onEnter() override; 
-    void update(unsigned long deltaTime) override;
-    void draw(Renderer& renderer) override;
+    void onSceneUpdate(unsigned long deltaTime) override;
+    void onSceneDraw(Renderer& renderer) override;
+    void registerSceneInputs() override;
 
     void onGamePausedByFatigue() override;
     void onGameResumedFromFatiguePause() override;
@@ -42,9 +41,19 @@ private:
     uint32_t _sessionCoins; 
     uint32_t _highScore;    
 
-    std::vector<std::unique_ptr<GameObject>> gameObjects; 
-    std::vector<std::unique_ptr<CollectibleObject>> _collectibles; 
-    std::vector<std::unique_ptr<EnemyObject>> _enemies; 
+    // --- [OPTIMIZATION] Object Pooling ---
+    static const int MAX_PIPES = 4;
+    static const int MAX_COLLECTIBLES = 3;
+    static const int MAX_ENEMIES = 2;
+
+    Pipe pipes[MAX_PIPES];
+    CollectibleObject collectiblesPool[MAX_COLLECTIBLES];
+    FlyingEnemy enemiesPool[MAX_ENEMIES];
+    
+    bool pipeActive[MAX_PIPES] = {false};
+    bool collectibleActive[MAX_COLLECTIBLES] = {false};
+    bool enemyActive[MAX_ENEMIES] = {false};
+    // -------------------------------------
 
     CollectibleType _activePowerUpType = CollectibleType::COIN; 
     unsigned long _powerUpEndTime = 0;
@@ -81,16 +90,17 @@ private:
     void addPipeObject(int xPos);
     void configurePipe(Pipe& pipe); 
 
+    void endGame();
     void spawnCoin();
     void spawnPowerUp();
     void updateCollectibles(unsigned long deltaTime);
-    void checkCollectibleCollisions();
+    void checkCollectibleCollisions(const Geometry::Rect& birdRect);
     void activatePowerUp(CollectibleType type);
     void deactivatePowerUp();
 
     void spawnFlyingEnemy();
     void updateEnemies(unsigned long deltaTime);
-    void checkEnemyCollisions();
+    void checkEnemyCollisions(const Geometry::Rect& birdRect);
     
     void ensureObjectDensity(); 
     void manageObjectSpawning(unsigned long currentTime); 

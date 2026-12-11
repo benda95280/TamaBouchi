@@ -1,0 +1,301 @@
+<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'><title>TamaBouchi Control</title>
+<meta name='viewport' content='width=device-width, initial-scale=1.0'>
+<style>
+:root{--bg:#2c2c2c;--widget-bg:#3c3c3c;--text:#eee;--primary:#007bff;--border:#555;--accent:#2ecc71;}
+*{box-sizing:border-box;}
+body{background-color:var(--bg);color:var(--text);font-family:sans-serif;margin:0;padding:0;display:flex;flex-direction:column;align-items:center;min-height:100vh;}
+.header{width:100%;height:60px;background-color:var(--widget-bg);display:flex;align-items:center;justify-content:space-between;padding:0 1.5rem;box-sizing:border-box;position:fixed;top:0;z-index:1000;box-shadow:0 2px 10px rgba(0,0,0,0.5);}
+.main-container{margin-top:80px;display:flex;flex-direction:column;gap:1.5rem;width:95%;max-width:800px;padding-bottom:2rem;}
+.widget{background-color:var(--widget-bg);padding:1.5rem;border-radius:8px;border:1px solid var(--border);box-shadow:0 4px 8px rgba(0,0,0,0.3);}
+
+/* Hamburger Menu */
+.hamburger{cursor:pointer;width:30px;height:24px;display:flex;flex-direction:column;justify-content:space-between;z-index:200;}
+.hamburger div{height:4px;width:100%;background-color:var(--text);border-radius:2px;transition:0.3s;}
+.side-menu{position:fixed;top:0;left:-280px;width:280px;height:100%;background-color:#252525;z-index:900;transition:0.3s;padding:80px 1.5rem 1.5rem;box-shadow:4px 0 15px rgba(0,0,0,0.5);overflow-y:auto;}
+.side-menu.active{left:0;}
+.overlay{position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.7);z-index:140;display:none;}
+.overlay.active{display:block;}
+
+/* Progress Bar */
+.progress-container{width:100%;background-color:#555;border-radius:6px;height:20px;margin:8px 0;position:relative;cursor:help;overflow:hidden;}
+.progress-bar{height:100%;background-color:var(--primary);width:0%;transition:width 0.5s ease-out;display:flex;align-items:center;justify-content:center;font-size:12px;color:white;font-weight:bold;}
+.stat-progress{background-color:var(--accent);height:10px;}
+.tooltip{position:absolute;background:rgba(0,0,0,0.9);color:white;padding:5px 10px;border-radius:4px;font-size:12px;bottom:120%;left:50%;transform:translateX(-50%);white-space:nowrap;display:none;z-index:10;}
+.progress-container:hover .tooltip{display:block;}
+
+/* Sections */
+.collapsible{cursor:pointer;display:flex;justify-content:space-between;align-items:center;user-select:none;}
+.collapsible:after{content:'\002B';font-size:1.5rem;font-weight:bold;color:var(--primary);}
+.collapsible.active:after{content:'\2212';}
+.collapsible-content{max-height:0;overflow:hidden;transition:max-height 0.3s ease-out;}
+.collapsible-content.show{max-height:500px;}
+.nested-collapsible{margin-top:0.5rem;background-color:#4a4a4a;padding:0.4rem 0.8rem;border-radius:6px;border:1px solid #666;}
+
+h2{margin-top:0;border-bottom:1px solid var(--border);padding-bottom:0.5rem;}
+.header-age{font-size:0.6em;font-weight:normal;color:#aaa;margin-left:8px;vertical-align:middle;}
+table{width:100%;border-collapse:collapse;}th,td{padding:6px 8px;text-align:left;border-bottom:1px solid #4a4a4a;}
+th{color:#aaa;width:40%;font-size:0.9em;}td span{font-weight:bold;color:#fff;}
+.nav-links a{display:block;background-color:var(--primary);color:white;padding:12px;text-align:center;text-decoration:none;border-radius:6px;margin-bottom:1rem;transition:0.2s;}
+.nav-links a:hover{background-color:#0056b3;transform:translateY(-2px);}
+
+.status-grid{display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:1.5rem;}
+@media (max-width: 600px) { h2 { font-size: 1.2rem; } .header { padding: 0 1rem; } }
+</style></head><body>
+
+<div class='header'>
+  <div class='hamburger' onclick='toggleMenu()'><div></div><div></div><div></div></div>
+  <div style='font-weight:bold;font-size:1.2rem;'>TamaBouchi</div>
+</div>
+
+<div class='overlay' onclick='toggleMenu()'></div>
+<div class='side-menu' id='side_menu'>
+  <h3 style='margin-top:0;'>Actions</h3>
+  <div class='nav-links'>
+    <a href='/screenviewer' target='_blank'>OLED Screen Viewer</a>
+    <a href='/update'>Firmware Update</a>
+    <a href='/webserial' target='_blank'>Web Serial Console</a>
+  </div>
+</div>
+
+<div class='main-container'>
+  <div class='widget'>
+    <h2>Device Information</h2>
+    <table>
+      <tr><th>Uptime</th><td><span id='uptime'>-</span></td></tr>
+      <tr><th>Heap Usage</th><td>
+          <div class='progress-container'>
+              <div id='heap_bar' class='progress-bar'>0%</div>
+              <div class='tooltip' id='heap_tooltip'>Free: - / Total: -</div>
+          </div>
+      </td></tr>
+      <tr><th>Build Date</th><td><span id='build_date'>-</span></td></tr>
+      <tr><th>Boot Type</th><td><span id='boot_type'>-</span></td></tr>
+      <tr><th>Device Sleep Duration</th><td><span id='sleep_duration'>-</span></td></tr>
+    </table>
+    <div class='nested-collapsible'>
+        <div class='collapsible' onclick='toggleCollapsible(this)'><h3>Connectivity</h3></div>
+        <div class='collapsible-content'>
+            <br>
+            <table>
+                <tr><th>WiFi Status</th><td><span id='wifi_status'>-</span></td></tr>
+                <tr><th>IP Address</th><td><span id='wifi_ip'>-</span></td></tr>
+            </table>
+        </div>
+    </div>
+  </div>
+
+  <div class='widget'>
+    <h2>TamaBouchi Status <span class='header-age'>(Age: <span id='stat_age_val'>-</span>)</span></h2>
+    <div class='status-grid'>
+      <table>
+        <tr><th>Health</th><td><span id='stat_health'>-</span> / <span id='stat_health_max'>-</span>
+          <div class='progress-container' style='height:8px;margin-top:4px;'><div id='bar_health' class='progress-bar stat-progress'></div></div>
+        </td></tr>
+        <tr><th>Hunger</th><td><span id='stat_hunger'>-</span> / <span id='stat_hunger_max'>-</span>
+          <div class='progress-container' style='height:8px;margin-top:4px;'><div id='bar_hunger' class='progress-bar stat-progress'></div></div>
+        </td></tr>
+        <tr><th>Dirty Level</th><td><span id='stat_dirty'>-</span> / <span id='stat_dirty_max'>-</span>
+          <div class='progress-container' style='height:8px;margin-top:4px;'><div id='bar_dirty' class='progress-bar stat-progress'></div></div>
+        </td></tr>
+        <tr><th>Poop Count</th><td><span id='stat_poops'>-</span> / <span id='stat_poops_max'>-</span>
+          <div class='progress-container' style='height:8px;margin-top:4px;'><div id='bar_poops' class='progress-bar stat-progress'></div></div>
+        </td></tr>
+      </table>
+      <table>
+        <tr><th>Weight</th><td><span id='stat_weight'>-</span></td></tr>
+        <tr><th>Happiness</th><td><span id='stat_happy'>-</span> / <span id='stat_happy_max'>-</span>
+          <div class='progress-container' style='height:8px;margin-top:4px;'><div id='bar_happy' class='progress-bar stat-progress'></div></div>
+        </td></tr>
+        <tr><th>Fatigue</th><td><span id='stat_fatigue'>-</span> / <span id='stat_fatigue_max'>-</span>
+          <div class='progress-container' style='height:8px;margin-top:4px;'><div id='bar_fatigue' class='progress-bar stat-progress'></div></div>
+        </td></tr>
+        <tr><th>Sickness</th><td><span id='stat_sickness'>-</span></td></tr>
+        <tr><th>Sick Duration</th><td><span id='stat_sickness_end'>-</span></td></tr>
+      </table>
+    </div>
+  </div>
+
+  <div class='widget'><h2>General Stats</h2>
+    <table>
+      <tr><th>Language</th><td><span id='stat_lang'>-</span></td></tr>
+      <tr><th>Money / Points</th><td><span id='stat_money'>-</span> / <span id='stat_points'>-</span></td></tr>
+      <tr><th>Total Running Time</th><td><span id='stat_runtime'>-</span></td></tr>
+      <tr><th>In-Game Days</th><td><span id='stat_ingame_days'>-</span></td></tr>
+      <tr><th>Time of Day</th><td>
+        <span id='stat_timeofday' style='font-weight:bold'>-</span>
+        <button id='btn_freeze_time' onclick='toggleTime()' style='padding:4px 8px;font-size:0.8rem;margin-left:10px;'>Freeze</button>
+        <div style='margin-top: 8px; display: flex; align-items: center; gap: 10px;'>
+          <input type='range' id='time_slider' min='0' max='1439' value='0' style='flex-grow:1; cursor:pointer;'>
+        </div>
+      </td></tr>
+      <tr><th>Prequel Stage</th><td><span id='stat_prequel'>-</span></td></tr>
+      <tr><th>Currently Sleeping</th><td><span id='stat_sleeping'>-</span></td></tr>
+      <tr><th>Background Seed</th><td><span id='stat_bg_seed'>-</span></td></tr>
+    </table>
+    <div class='nested-collapsible'>
+        <div class='collapsible' onclick='toggleCollapsible(this)'><h3>Weather Information</h3></div>
+        <div class='collapsible-content'>
+            <br>
+            <table>
+                <tr><th>Current Weather</th><td><span id='stat_weather'>-</span></td></tr>
+                <tr><th>Moon Phase</th><td><span id='stat_moon_phase'>-</span></td></tr>
+                <tr><th>Next Change</th><td><span id='stat_weather_next'>-</span></td></tr>
+                <tr><th>Wind Factor</th><td><span id='stat_wind'>-</span></td></tr>
+                <tr><th>Active Effects</th><td><span id='stat_active_effects'>-</span></td></tr>
+            </table>
+        </div>
+    </div>
+  </div>
+
+  <div class='widget'>
+    <div class='collapsible' onclick='toggleCollapsible(this)'><h2>Games & Rewards</h2></div>
+    <div class='collapsible-content'>
+      <br>
+      <table>
+        <tr><th>Total Play Time</th><td><span id='stat_playtime'>-</span></td></tr>
+      </table>
+      <div class='nested-collapsible'>
+          <div class='collapsible' onclick='toggleCollapsible(this)'><h3>Flappy Tuck</h3></div>
+          <div class='collapsible-content'>
+              <br>
+              <table>
+                <tr><th>Coins</th><td><span id='stat_flappy_coins'>-</span></td></tr>
+                <tr><th>High Score</th><td><span id='stat_flappy_highscore'>-</span></td></tr>
+              </table>
+          </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+window.isDraggingTime = false;
+function toggleMenu(){
+  document.getElementById('side_menu').classList.toggle('active');
+  document.querySelector('.overlay').classList.toggle('active');
+}
+function toggleTime() {
+    fetch('/action/time_toggle', {method: 'POST'}).then(() => fetchData());
+}
+function toggleCollapsible(el){
+  el.classList.toggle('active');
+  var content = el.nextElementSibling;
+  content.classList.toggle('show');
+}
+function fetchData(){fetch('/stats').then(r=>r.json()).then(d=>{
+document.getElementById('uptime').textContent=d.uptime;
+document.getElementById('build_date').textContent=d.build_date;
+document.getElementById('boot_type').textContent=d.boot_type;
+document.getElementById('sleep_duration').textContent=d.sleep_duration;
+document.getElementById('wifi_status').textContent=d.wifi_status;
+document.getElementById('wifi_ip').textContent=d.wifi_ip;
+document.getElementById('stat_age_val').textContent=d.stat_age;
+
+const w=d.stat_weight;document.getElementById('stat_weight').textContent=w>=1000?(w/1000).toFixed(2)+' kg':w+' g';
+
+document.getElementById('stat_health').textContent=d.stat_health;
+document.getElementById('stat_health_max').textContent=d.stat_health_max;
+document.getElementById('stat_happy').textContent=d.stat_happy;
+document.getElementById('stat_happy_max').textContent=d.stat_happy_max;
+document.getElementById('stat_hunger').textContent=d.stat_hunger;
+document.getElementById('stat_hunger_max').textContent=d.stat_hunger_max;
+document.getElementById('stat_fatigue').textContent=d.stat_fatigue;
+document.getElementById('stat_fatigue_max').textContent=d.stat_fatigue_max;
+document.getElementById('stat_dirty').textContent=d.stat_dirty;
+document.getElementById('stat_dirty_max').textContent=d.stat_dirty_max;
+document.getElementById('stat_poops').textContent=d.stat_poops;
+document.getElementById('stat_poops_max').textContent=d.stat_poops_max;
+document.getElementById('stat_sickness').textContent=d.stat_sickness;
+document.getElementById('stat_sickness_end').textContent=d.stat_sickness_end;
+
+// Progress Bars
+const setBar=(id,v,m)=>{const b=document.getElementById('bar_'+id);if(b)b.style.width=(Math.min(100,Math.max(0,(v/m)*100)))+'%';};
+setBar('health',d.stat_health,d.stat_health_max);
+setBar('happy',d.stat_happy,d.stat_happy_max);
+setBar('hunger',d.stat_hunger,d.stat_hunger_max);
+setBar('fatigue',d.stat_fatigue,d.stat_fatigue_max);
+setBar('dirty',d.stat_dirty,d.stat_dirty_max);
+setBar('poops',d.stat_poops,d.stat_poops_max);
+
+document.getElementById('stat_lang').textContent=d.stat_lang;
+document.getElementById('stat_money').textContent=d.stat_money;
+document.getElementById('stat_points').textContent=d.stat_points;
+document.getElementById('stat_playtime').textContent=d.stat_playtime;
+document.getElementById('stat_runtime').textContent=d.stat_runtime;
+document.getElementById('stat_ingame_days').textContent = d.stat_ingame_days;
+
+const todSpan = document.getElementById('stat_timeofday');
+const timeSlider = document.getElementById('time_slider');
+if (!window.isDraggingTime) {
+    todSpan.textContent = d.stat_timeofday;
+    timeSlider.value = d.stat_timeofday_mins;
+}
+todSpan.style.color = d.time_frozen ? '#e74c3c' : '#2ecc71';
+
+const freezeBtn = document.getElementById('btn_freeze_time');
+freezeBtn.textContent = d.time_frozen ? 'Resume' : 'Freeze';
+freezeBtn.style.backgroundColor = d.time_frozen ? '#f39c12' : '#4CAF50';
+
+document.getElementById('stat_prequel').textContent=d.stat_prequel;
+document.getElementById('stat_sleeping').textContent=d.stat_sleeping;
+document.getElementById('stat_weather').textContent=d.stat_weather;
+document.getElementById('stat_moon_phase').textContent=d.stat_moon_phase;
+document.getElementById('stat_weather_next').textContent=d.stat_weather_next;
+document.getElementById('stat_wind').textContent=d.stat_wind;
+document.getElementById('stat_active_effects').textContent=d.stat_active_effects || 'None';
+document.getElementById('stat_bg_seed').textContent=d.stat_bg_seed;
+document.getElementById('stat_flappy_coins').textContent=d.stat_flappy_coins;
+document.getElementById('stat_flappy_highscore').textContent=d.stat_flappy_highscore;
+
+// Heap Bar
+const used = d.heap_total - d.heap_free;
+const pc = Math.round((used / d.heap_total) * 100);
+document.getElementById('heap_bar').style.width = pc + '%';
+document.getElementById('heap_bar').textContent = pc + '%';
+document.getElementById('heap_tooltip').textContent = 'Used: ' + used + ' / Total: ' + d.heap_total + ' (Min Free: ' + d.heap_min + ')';
+
+}).catch(e=>console.error('Error fetching stats:',e));}
+document.addEventListener('DOMContentLoaded',function(){
+    fetchData();
+    setInterval(fetchData,5000);
+
+    const timeSlider = document.getElementById('time_slider');
+    const todSpan = document.getElementById('stat_timeofday');
+    let timeUpdateTimeout = null;
+
+    timeSlider.addEventListener('input', (e) => {
+        let mins = parseInt(e.target.value);
+        let h = Math.floor(mins / 60).toString().padStart(2, '0');
+        let m = (mins % 60).toString().padStart(2, '0');
+        todSpan.textContent = h + ':' + m;
+
+        // Throttle backend updates to max ~10 per second to protect ESP32
+        if (!timeUpdateTimeout) {
+            timeUpdateTimeout = setTimeout(() => {
+                let formData = new FormData();
+                formData.append('mins', timeSlider.value);
+                fetch('/action/set_time', { method: 'POST', body: formData });
+                timeUpdateTimeout = null;
+            }, 100);
+        }
+    });
+
+    const startDrag = () => window.isDraggingTime = true;
+    timeSlider.addEventListener('mousedown', startDrag);
+    timeSlider.addEventListener('touchstart', startDrag);
+
+    timeSlider.addEventListener('change', (e) => {
+        window.isDraggingTime = false;
+        
+        // Clear pending throttle and send final exact sync
+        if (timeUpdateTimeout) {
+            clearTimeout(timeUpdateTimeout);
+            timeUpdateTimeout = null;
+        }
+        
+        let formData = new FormData();
+        formData.append('mins', e.target.value);
+        fetch('/action/set_time', { method: 'POST', body: formData }).then(() => fetchData());
+    });
+});
+</script></body></html>

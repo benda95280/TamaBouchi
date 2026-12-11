@@ -1,2 +1,0 @@
-pnpm i
-pnpm build

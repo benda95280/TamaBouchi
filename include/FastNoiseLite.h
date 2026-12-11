@@ -51,6 +51,7 @@
 #define FASTNOISELITE_H
 
 #include <cmath>
+#include "Helper/TrigUtils.h" // Single Source of Truth for fast math
 
 class FastNoiseLite
 {
@@ -442,10 +443,12 @@ private:
 
     static float FastMax(float a, float b) { return a > b ? a : b; }
 
-    static float FastAbs(float f) { return f < 0 ? -f : f; }
+    // Use fabsf to allow the compiler to emit a single 1-cycle `abs.s` instruction (zero branching)
+    static inline float FastAbs(float f) { return fabsf(f); }
 
-    static float FastSqrt(float f) { return sqrtf(f); }
-
+    static inline float FastSqrt(float f) {
+        return TrigUtils::fastSqrt(f);
+    }
     template <typename FNfloat>
     static int FastFloor(FNfloat f) { return f >= 0 ? (int)f : (int)f - 1; }
 
@@ -671,7 +674,7 @@ private:
         case NoiseType_OpenSimplex2:
         case NoiseType_OpenSimplex2S:
             {
-                const FNfloat SQRT3 = (FNfloat)1.7320508075688772935274463415059;
+                const FNfloat SQRT3 = (FNfloat)1.7320508075688772935274463415059f;
                 const FNfloat F2 = 0.5f * (SQRT3 - 1);
                 FNfloat t = (x + y) * F2;
                 x += t;
@@ -695,26 +698,26 @@ private:
         case TransformType3D_ImproveXYPlanes:
             {
                 FNfloat xy = x + y;
-                FNfloat s2 = xy * -(FNfloat)0.211324865405187;
-                z *= (FNfloat)0.577350269189626;
+                FNfloat s2 = xy * -(FNfloat)0.211324865405187f;
+                z *= (FNfloat)0.577350269189626f;
                 x += s2 - z;
                 y = y + s2 - z;
-                z += xy * (FNfloat)0.577350269189626;
+                z += xy * (FNfloat)0.577350269189626f;
             }
             break;
         case TransformType3D_ImproveXZPlanes:
             {
                 FNfloat xz = x + z;
-                FNfloat s2 = xz * -(FNfloat)0.211324865405187;
-                y *= (FNfloat)0.577350269189626;
+                FNfloat s2 = xz * -(FNfloat)0.211324865405187f;
+                y *= (FNfloat)0.577350269189626f;
                 x += s2 - y;
                 z += s2 - y;
-                y += xz * (FNfloat)0.577350269189626;
+                y += xz * (FNfloat)0.577350269189626f;
             }
             break;
         case TransformType3D_DefaultOpenSimplex2:
             {
-                const FNfloat R3 = (FNfloat)(2.0 / 3.0);
+                const FNfloat R3 = (FNfloat)(2.0f / 3.0f);
                 FNfloat r = (x + y + z) * R3; // Rotation, not skew
                 x = r - x;
                 y = r - y;
@@ -762,7 +765,7 @@ private:
         case DomainWarpType_OpenSimplex2:
         case DomainWarpType_OpenSimplex2Reduced:
             {
-                const FNfloat SQRT3 = (FNfloat)1.7320508075688772935274463415059;
+                const FNfloat SQRT3 = (FNfloat)1.7320508075688772935274463415059f;
                 const FNfloat F2 = 0.5f * (SQRT3 - 1);
                 FNfloat t = (x + y) * F2;
                 x += t;
@@ -782,26 +785,26 @@ private:
         case TransformType3D_ImproveXYPlanes:
             {
                 FNfloat xy = x + y;
-                FNfloat s2 = xy * -(FNfloat)0.211324865405187;
-                z *= (FNfloat)0.577350269189626;
+                FNfloat s2 = xy * -(FNfloat)0.211324865405187f;
+                z *= (FNfloat)0.577350269189626f;
                 x += s2 - z;
                 y = y + s2 - z;
-                z += xy * (FNfloat)0.577350269189626;
+                z += xy * (FNfloat)0.577350269189626f;
             }
             break;
         case TransformType3D_ImproveXZPlanes:
             {
                 FNfloat xz = x + z;
-                FNfloat s2 = xz * -(FNfloat)0.211324865405187;
-                y *= (FNfloat)0.577350269189626;
+                FNfloat s2 = xz * -(FNfloat)0.211324865405187f;
+                y *= (FNfloat)0.577350269189626f;
                 x += s2 - y;
                 z += s2 - y;
-                y += xz * (FNfloat)0.577350269189626;
+                y += xz * (FNfloat)0.577350269189626f;
             }
             break;
         case TransformType3D_DefaultOpenSimplex2:
             {
-                const FNfloat R3 = (FNfloat)(2.0 / 3.0);
+                const FNfloat R3 = (FNfloat)(2.0f / 3.0f);
                 FNfloat r = (x + y + z) * R3; // Rotation, not skew
                 x = r - x;
                 y = r - y;
@@ -1057,7 +1060,7 @@ private:
 
         /*
          * --- Rotation moved to TransformNoiseCoordinate method ---
-         * const FNfloat R3 = (FNfloat)(2.0 / 3.0);
+         * const FNfloat R3 = (FNfloat)(2.0f / 3.0f);
          * FNfloat r = (x + y + z) * R3; // Rotation, not skew
          * x = r - x; y = r - y; z = r - z;
         */
@@ -1157,7 +1160,7 @@ private:
     {
         // 2D OpenSimplex2S case is a modified 2D simplex noise.
 
-        const FNfloat SQRT3 = (FNfloat)1.7320508075688772935274463415059;
+        const FNfloat SQRT3 = (FNfloat)1.7320508075688772935274463415059f;
         const FNfloat G2 = (3 - SQRT3) / 6;
 
         /*
@@ -1290,7 +1293,7 @@ private:
 
         /*
          * --- Rotation moved to TransformNoiseCoordinate method ---
-         * const FNfloat R3 = (FNfloat)(2.0 / 3.0);
+         * const FNfloat R3 = (FNfloat)(2.0f / 3.0f);
          * FNfloat r = (x + y + z) * R3; // Rotation, not skew
          * x = r - x; y = r - y; z = r - z;
         */
@@ -2332,7 +2335,7 @@ private:
 
         /*
          * --- Rotation moved to TransformDomainWarpCoordinate method ---
-         * const FNfloat R3 = (FNfloat)(2.0 / 3.0);
+         * const FNfloat R3 = (FNfloat)(2.0f / 3.0f);
          * FNfloat r = (x + y + z) * R3; // Rotation, not skew
          * x = r - x; y = r - y; z = r - z;
         */

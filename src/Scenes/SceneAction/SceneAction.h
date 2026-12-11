@@ -1,18 +1,16 @@
 #ifndef SCENE_ACTION_H
 #define SCENE_ACTION_H
 
-#include "Scene.h" 
+#include "../BaseGameScene.h"
 #include <vector>
-#include <memory>           
+#include <memory>
 #include "ActionGraphics.h" 
-#include "espasyncbutton.hpp" 
 #include "Localization.h" 
-#include "../../DialogBox/DialogBox.h" 
-#include "../../System/GameContext.h" 
+#include "../../Helper/GraphicAssetTypes.h"
+#include "../../Animator.h"
 
-// Forward declarations
+// Forward Declarations
 class Renderer;
-class Animator;
 
 enum class ActionMenuContext {
     MAIN,
@@ -48,27 +46,26 @@ enum class GridAction {
 };
 
 struct ActionGridItem {
-    const unsigned char* bitmap = nullptr; 
+    const GraphicAssetData* asset = nullptr;
     GridAction action = GridAction::NONE; 
 
-    ActionGridItem(const unsigned char* bmp = nullptr, GridAction act = GridAction::NONE)
-        : bitmap(bmp), action(act) {}
+    ActionGridItem(const GraphicAssetData* assetData = nullptr, GridAction act = GridAction::NONE)
+        : asset(assetData), action(act) {}
 };
 
 
-class SceneAction : public Scene {
+class SceneAction : public BaseGameScene {
 public:
     SceneAction();
     ~SceneAction() override; 
 
-    // This is a scene-specific init, not an override of the base class.
-    void init(GameContext& context); 
-    void onEnter() override;
-    void onExit() override;
-    void update(unsigned long deltaTime) override;
-    void draw(Renderer& renderer) override; 
+    void onSceneInit() override;
+    void onSceneEnter() override;
+    void onSceneExit() override;
+    void onSceneUpdate(unsigned long deltaTime) override;
+    void onSceneDraw(Renderer& renderer) override; 
 
-    DialogBox* getDialogBox() override { return _dialogBox.get(); } 
+    void registerSceneInputs() override;
 
 
 private:
@@ -84,32 +81,27 @@ private:
     int _selectedRow = 0;
     StringKey _hoveredItemNameKey = StringKey::ACTION_TITLE; 
 
-    std::unique_ptr<Animator> _clickAnimation; 
+    Animator _clickAnimation; 
     GridAction _pendingAction;                 
-    int _animatingIconIndex;                   
-
-    std::unique_ptr<DialogBox> _dialogBox; 
-
-    // Scene-specific context pointer
-    GameContext* _gameContext = nullptr;
-
+    int _animatingIconIndex; 
+    void moveSelection(int colDelta, int rowDelta);
     void setupGridForContext(ActionMenuContext context); 
     void performGridAction(GridAction action);           
     void updateHoveredItemName();                        
     StringKey getActionNameKey(GridAction action);       
 
-    void doCleaningDouche();
-    bool doCleaningToilet(); 
-    void doCleaningBrosse();
-    void doCleaningPapier();
-    void doCleaningDentifrice();
-    void doCleaningServiette();
-    void doMedicineFiole();
-    void doMedicineSeringue();
-    void doMedicinePansement();
-    void doMedicineBandage();
-    void doMedicineGelule();
-    void doMedicineThermometre();
+    void doCleaningDouche(GameStats* gs);
+    bool doCleaningToilet(GameStats* gs); 
+    void doCleaningBrosse(GameStats* gs);
+    void doCleaningPapier(GameStats* gs);
+    void doCleaningDentifrice(GameStats* gs);
+    void doCleaningServiette(GameStats* gs);
+    void doMedicineFiole(GameStats* gs);
+    void doMedicineSeringue(GameStats* gs);
+    void doMedicinePansement(GameStats* gs);
+    void doMedicineBandage(GameStats* gs);
+    void doMedicineGelule(GameStats* gs);
+    void doMedicineThermometre(GameStats* gs);
 
     void onNavLeft();
     void onNavRight();
@@ -117,7 +109,6 @@ private:
     void onNavDown();
     void onSelect();
     void onLongPressExit(); 
-    bool handleDialogKeyPress(uint8_t keyCode);
 
 
     void drawGrid(Renderer& renderer);

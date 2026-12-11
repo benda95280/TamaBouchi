@@ -2,55 +2,107 @@
 #define SERIAL_COMMAND_HANDLER_H
 
 #include <Arduino.h>
-#include <Preferences.h> 
-#include "SerialForwarder.h" 
-#include "Weather/WeatherTypes.h" 
-#include "GameStats.h" 
-#include "System/DeepSleepController.h" 
-#include "System/GameContext.h" // <<< NEW INCLUDE
+#include <Preferences.h>
+#include <array>
+#include <string>
+#include <string_view>
+#include <functional>
+#include "SerialForwarder.h"
+#include "Scenes/SceneMain/Weather/WeatherTypes.h"
+#include "GameStats.h"
+#include "System/DeepSleepController.h"
+#include "System/GameContext.h"
 
 // Forward declarations
 class WiFiManager;
 class BluetoothManager;
 class EDGE;
-class WeatherManager; 
+class WeatherManager;
 
 class SerialCommandHandler {
 public:
-    // Constructor now takes GameContext
-    SerialCommandHandler(GameContext& context); // Simplified constructor
+    SerialCommandHandler(GameContext& context);
 
-    void init(); 
-    void handleSerialInput(); 
-    void processSerialCommand(String command); 
+    void init();
+    void handleSerialInput();
+    void processSerialCommand(const char* command);
 
 private:
-    GameContext& _context; // Store reference to GameContext
+    GameContext& _context;
 
-    // Remove individual manager pointers if accessed via context
-    // SerialForwarder& _serial; // Now _context.serialForwarder
-    // Preferences& _prefs;      // Now _context.preferences
-    // GameStats& _stats;        // Now _context.gameStats
-    // WiFiManager& _wifiMgr;    // Now _context.wifiManager
-    // BluetoothManager& _btMgr; // Now _context.bluetoothManager
-    // EDGE* _engine_ptr;        // Now _context.engine (or its components like sceneManager)
-    // DeepSleepController* _deepSleepController_ptr; // Now _context.deepSleepController
-
-    String _commandBuffer = "";
+    char _commandBuffer[128];
+    int _commandLen = 0;
     bool _commandComplete = false;
 
-    void printHelp();
-    bool stringToWeatherType(const String& s, WeatherType& outType); 
-    bool stringToSickness(const String& s, Sickness& outType);
-    void handleDialogShow(const String& args);
-    void handleDialogTemp(const String& args);
-    void handleForceSleep(const String& args); 
-    bool stringToPrequelStage(const String& s, PrequelStage& outStage); 
-    void handleSpawnBirds(const String& args);
+    // Command handler function pointer type (no heap/state overhead)
+    using CommandHandler = void (SerialCommandHandler::*)(std::string_view args);
 
+    struct CmdEntry {
+        const char* name;
+        CommandHandler handler;
+    };
+
+    static constexpr size_t NUM_COMMANDS = 36;
+    std::array<CmdEntry, NUM_COMMANDS> _commandList;
+
+    // Initialize the command map
+    void initCommandList();
+
+    // Individual command handlers
+    void handleHelp(std::string_view args);
+    void handleToggleTime(std::string_view args);
+    void handleTriggerStar(std::string_view args);
+    void handleGetSystemInfo(std::string_view args);
+    void handleHeapDiag(std::string_view args);
+    void handleSetWifiSsid(std::string_view args);
+    void handleSetWifiPwd(std::string_view args);
+    void handleSaveWifi(std::string_view args);
+    void handleToggleWifiPs(std::string_view args);
+    void handleReset(std::string_view args);
+    void handleGetStats(std::string_view args);
+    void handleAddPoints(std::string_view args);
+    void handleSetBgSeed(std::string_view args);
+    void handleGetWeather(std::string_view args);
+    void handleSetWeather(std::string_view args);
+    void handleAddEffect(std::string_view args);
+    void handleSetWind(std::string_view args);
+    void handleSpawnBirds(std::string_view args);
+    void handleSetSickness(std::string_view args);
+    void handleSetFatigue(std::string_view args);
+    void handleForceSleep(std::string_view args);
+    void handleAnim(std::string_view args);
+    void handleAnimSnooze(std::string_view args) { handleAnim("snooze"); }
+    void handleAnimLean(std::string_view args) { handleAnim("lean"); }
+    void handleAnimFly(std::string_view args) { handleAnim("fly"); }
+    void handleAnimPath(std::string_view args) { handleAnim("fly"); }
+    void handleDialogShow(std::string_view args);
+    void handleDialogTemp(std::string_view args);
+    void handleListScenes(std::string_view args);
+    void handleSetScene(std::string_view args);
+    void handleSetPrequelStage(std::string_view args);
+    void handleReboot(std::string_view args);
+    void handleDebugStatus(std::string_view args);
+    void handleDebugEnable(std::string_view args);
+    void handleDebugDisable(std::string_view args);
+    void handleDebugEnableAll(std::string_view args);
+    void handleDebugDisableAll(std::string_view args);
+
+    void printHelp();
+    bool stringToWeatherType(std::string_view s, WeatherType& outType);
+    bool stringToSickness(std::string_view s, Sickness& outType);
+    bool stringToPrequelStage(std::string_view s, PrequelStage& outStage);
     void listScenes();
-    void setScene(const String& sceneNameOrIdStr); 
-    void printSystemInfo(); 
+    void setScene(std::string_view sceneNameOrIdStr);
+    void printSystemInfo();
+
+    static void splitArgs(std::string_view args, std::string_view& arg1, std::string_view& arg2);
+    static void parseFeatureString(std::string_view args, char* outBuf, size_t maxLen);
+
+    // Helper for case-insensitive string_view comparison
+    static bool iequals(std::string_view a, std::string_view b);
+    static std::string_view trim(std::string_view sv);
+    static int svToInt(std::string_view sv);
+    static float svToFloat(std::string_view sv);
 };
 
 #endif // SERIAL_COMMAND_HANDLER_H

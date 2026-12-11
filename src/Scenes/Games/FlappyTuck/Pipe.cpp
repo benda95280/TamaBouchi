@@ -1,10 +1,25 @@
 #include "Pipe.h"
-#include "Renderer.h" // Make sure Renderer is included if its methods are used directly here
-#include <cmath>      // For std::abs, round
-#include "FlappyTuckGraphics.h" // For hazard graphics
-#include "DrawColorGuard.h"
+#include <U8g2lib.h>
+#include "Renderer.h"
+#include <cmath>
+#include "FlappyTuckGraphics.h"
+#include "../../../Helper/AssetDrawer.h"
+#include "../../../Helper/Geometry.h"
 
 // Constructor - Initialize inherited 'x' and pipe-specific members
+Pipe::Pipe()
+    : gapY(0),
+      width(0),
+      gapHeight(0),
+      _initialGapHeight(0),
+      scored(false),
+      screenHeight(64),
+      _accumulatedVerticalMove(0.0f),
+      _accumulatedGapChange(0.0f)
+{
+    this->x = 0;
+}
+
 Pipe::Pipe(int initialX, int screenHeight, int initialGapY, int initialWidth, int initialGapHeight)
     : gapY(initialGapY),
       width(initialWidth),
@@ -25,7 +40,7 @@ void Pipe::update(int speed, unsigned long deltaTime) {
     // Vertical movement
     if (_isMovingVertically) {
         _accumulatedVerticalMove += _verticalSpeed * _verticalMoveDirection;
-        int pixelsToMove = static_cast<int>(round(_accumulatedVerticalMove));
+        int pixelsToMove = static_cast<int>(roundf(_accumulatedVerticalMove));
 
         if (pixelsToMove != 0) {
             gapY += pixelsToMove;
@@ -47,7 +62,7 @@ void Pipe::update(int speed, unsigned long deltaTime) {
     // Gap changing
     if (_isGapChanging) {
         _accumulatedGapChange += _gapChangeSpeed;
-        int gapHeightPixelChange = static_cast<int>(round(_accumulatedGapChange));
+        int gapHeightPixelChange = static_cast<int>(roundf(_accumulatedGapChange));
 
         if (gapHeightPixelChange != 0) {
             int oldGapHeight = gapHeight;
@@ -83,24 +98,31 @@ void Pipe::update(int speed, unsigned long deltaTime) {
 void Pipe::draw(Renderer& renderer) {
     if (_isBroken) return; 
 
-    U8G2* u8g2 = renderer.getU8G2();
+    U8G2* u8g2 = static_cast<U8G2*>(renderer.getNativeDisplay());
     if (!u8g2) return;
 
     renderer.drawFilledRectangle(x, 0, width, gapY);
     renderer.drawFilledRectangle(x, gapY + gapHeight, width, screenHeight - (gapY + gapHeight));
 
     if (_isFragile) {
-        DrawColorGuard colorGuard(*u8g2, 2); // Set to XOR, restore on exit
-        if (gapY > 2) renderer.drawRectangle(x + 1, 1, width - 2, gapY - 2);
-        if (screenHeight - (gapY + gapHeight) > 2) renderer.drawRectangle(x + 1, gapY + gapHeight + 1, width - 2, screenHeight - (gapY + gapHeight) - 2);
+        uint8_t originalColor = u8g2->getDrawColor();
+        u8g2->setDrawColor(2); 
+        if (gapY > 2) renderer.drawRectangle(x + 1, 1, width - 2, gapY - 2); 
+        if (screenHeight - (gapY + gapHeight) > 2) renderer.drawRectangle(x + 1, gapY + gapHeight + 1, width - 2, screenHeight - (gapY + gapHeight) - 2); 
+        u8g2->setDrawColor(originalColor);
     }
 
-    GraphicAssetData hazardAsset = FlappyTuckGraphics::getPipeHazardAsset();
-    if (_hasTopHazard && hazardAsset.isValid()) {
-        renderer.getU8G2()->drawXBMP(renderer.getXOffset() + x + (width - hazardAsset.width)/2, renderer.getYOffset() + gapY - hazardAsset.height, hazardAsset.width, hazardAsset.height, hazardAsset.bitmap);
-    }
-    if (_hasBottomHazard && hazardAsset.isValid()) {
-        renderer.getU8G2()->drawXBMP(renderer.getXOffset() + x + (width - hazardAsset.width)/2, renderer.getYOffset() + gapY + gapHeight, hazardAsset.width, hazardAsset.height, hazardAsset.bitmap);
+    const GraphicAssetData* hazardAsset = FlappyTuckGraphics::getPipeHazardAsset();
+    if (hazardAsset && hazardAsset->isValid()) {
+        uint8_t originalColor = u8g2->getDrawColor();
+        u8g2->setDrawColor(1);
+        if (_hasTopHazard) {
+            AssetDrawer::draw(renderer, x + (width - hazardAsset->width)/2, gapY - hazardAsset->height, *hazardAsset);
+        }
+        if (_hasBottomHazard) {
+            AssetDrawer::draw(renderer, x + (width - hazardAsset->width)/2, gapY + gapHeight, *hazardAsset);
+        }
+        u8g2->setDrawColor(originalColor);
     }
 }
 
@@ -130,40 +152,24 @@ bool Pipe::isOffScreen() const {
     return (x + width) < 0;
 }
 
-// Check collision - Uses inherited 'x'
-bool Pipe::collidesWith(float birdX, float birdY, float birdRadius) const {
+bool Pipe::collidesWith(const Geometry::Rect& birdRect) const {
     if (_isBroken) return false;
 
-    bool collisionX = (birdX + birdRadius > x) && (birdX - birdRadius < x + width);
-    if (!collisionX) {
-        return false;
-    }
+    // Top pipe
+    if (birdRect.intersects({(float)x, 0.0f, (float)width, (float)gapY})) return true;
 
-    bool collisionY_pipe = (birdY - birdRadius < gapY) || (birdY + birdRadius > gapY + gapHeight);
-
-    if (collisionY_pipe) {
-        if (_isFragile) {
-            return true; 
-        }
-        return true; 
-    }
+    // Bottom pipe
+    if (birdRect.intersects({(float)x, (float)(gapY + gapHeight), (float)width, (float)(screenHeight - (gapY + gapHeight))})) return true;
 
     if (_hasTopHazard) {
-        float hazardTopY = gapY - _hazardHeight; 
-        float hazardBottomY = gapY;             
-        if (birdY + birdRadius > hazardTopY && birdY - birdRadius < hazardBottomY) {
-            return true; 
-        }
-    }
-    if (_hasBottomHazard) {
-        float hazardTopY = gapY + gapHeight; 
-        float hazardBottomY = gapY + gapHeight + _hazardHeight; 
-        if (birdY - birdRadius < hazardBottomY && birdY + birdRadius > hazardTopY) {
-            return true; 
-        }
+        if (birdRect.intersects({(float)x, (float)(gapY - _hazardHeight), (float)width, (float)_hazardHeight})) return true;
     }
 
-    return false; 
+    if (_hasBottomHazard) {
+        if (birdRect.intersects({(float)x, (float)(gapY + gapHeight), (float)width, (float)_hazardHeight})) return true;
+    }
+
+    return false;
 }
 
 // Getters - Use inherited 'x'
@@ -215,4 +221,26 @@ void Pipe::setHazards(bool top, bool bottom, int hazardH) {
     _hasTopHazard = top;
     _hasBottomHazard = bottom;
     _hazardHeight = hazardH;
+}
+
+// --- NEW: Spawn method for object pooling ---
+void Pipe::spawn(int newX, int newScreenHeight, int newGapY, int newWidth, int newGapHeight) {
+    // Reset all state first
+    x = newX;
+    screenHeight = newScreenHeight;
+    gapY = newGapY;
+    width = newWidth;
+    gapHeight = newGapHeight;
+    _initialGapHeight = newGapHeight;
+    scored = false;
+    _isBroken = false;
+    _isMovingVertically = false;
+    _verticalSpeed = 0.0f;
+    _accumulatedVerticalMove = 0.0f;
+    _isGapChanging = false;
+    _gapChangeSpeed = 0.0f;
+    _accumulatedGapChange = 0.0f;
+    _isFragile = false;
+    _hasTopHazard = false;
+    _hasBottomHazard = false;
 }

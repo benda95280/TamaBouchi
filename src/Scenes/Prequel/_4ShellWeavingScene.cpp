@@ -1,4 +1,5 @@
 #include "_4ShellWeavingScene.h"
+#include "GlobalMappings.h"
 #include "SceneManager.h"
 #include "InputManager.h"
 #include "Renderer.h"
@@ -7,12 +8,11 @@
 #include "Localization.h"
 #include "../../Helper/EffectsManager.h"
 #include "../../DebugUtils.h"
-#include "GEM_u8g2.h"
-#include "../../System/GameContext.h"
+#include "DialogKeys.h"
 
 _4ShellWeavingScene::_4ShellWeavingScene()
 {
-    debugPrint("SCENES", "_4ShellWeavingScene constructor");
+    debugPrint(DebugFeature::SCENES, "_4ShellWeavingScene constructor");
     for (int i = 0; i < MAX_FRAGMENTS; ++i)
     {
         _fragments[i].active = false;
@@ -21,58 +21,40 @@ _4ShellWeavingScene::_4ShellWeavingScene()
 
 _4ShellWeavingScene::~_4ShellWeavingScene()
 {
-    debugPrint("SCENES", "_4ShellWeavingScene destroyed");
+    debugPrint(DebugFeature::SCENES, "_4ShellWeavingScene destroyed");
 }
 
-void _4ShellWeavingScene::init(GameContext &context)
+void _4ShellWeavingScene::onSceneInit()
 {
-    Scene::init();
-    _gameContext = &context;
-    debugPrint("SCENES", "_4ShellWeavingScene::init");
-
-    if (!_gameContext || !_gameContext->renderer)
-    {
-        debugPrint("SCENES", "ERROR: _4ShellWeavingScene::init - Critical context member (renderer) is null!");
-        return;
-    }
-    _dialogBox.reset(new DialogBox(*_gameContext->renderer));
-    _effectsManager.reset(new EffectsManager(*_gameContext->renderer));
-
-    _gameContext->inputManager->registerButtonListener(EDGE_Button::LEFT, EDGE_Event::PRESS, this, [this]()
-                          { 
-        if (handleDialogKeyPress(GEM_KEY_UP)) { return; } this->onButtonLeftPress(); });
-    _gameContext->inputManager->registerButtonListener(EDGE_Button::RIGHT, EDGE_Event::PRESS, this, [this]()
-                          { 
-        if (handleDialogKeyPress(GEM_KEY_DOWN)) { return; } this->onButtonRightPress(); });
-    _gameContext->inputManager->registerButtonListener(EDGE_Button::OK, EDGE_Event::CLICK, this, [this]()
-                          { 
-        if (handleDialogKeyPress(GEM_KEY_OK)) { 
-            if (_dialogBox && !_dialogBox->isActive() && !_instructionsShown) _instructionsShown = true;
-            return; 
-        }
-        this->onButtonOkClick(); });
-    _gameContext->inputManager->registerButtonListener(EDGE_Button::OK, EDGE_Event::LONG_PRESS, this, [this]()
-                          {
-        if (handleDialogKeyPress(GEM_KEY_CANCEL)) { return; }
-        if (_dialogBox && _dialogBox->isActive()) { _dialogBox->close(); _instructionsShown = true; } });
+    debugPrint(DebugFeature::SCENES, "_4ShellWeavingScene::init");
 }
 
-void _4ShellWeavingScene::onEnter()
+void _4ShellWeavingScene::registerSceneInputs()
 {
-    debugPrint("SCENES", "_4ShellWeavingScene::onEnter");
+    auto leftPress = [this]() { onButtonLeftPress(); };
+    registerInput(EDGE_Button::LEFT, EDGE_Event::PRESS, leftPress, DLG_KEY_UP);
+    registerInput(EDGE_Button::UP, EDGE_Event::PRESS, leftPress, DLG_KEY_UP);
+    registerInput(EDGE_Button::LEFT, EDGE_Event::CLICK, leftPress, DLG_KEY_UP);
+    registerInput(EDGE_Button::UP, EDGE_Event::CLICK, leftPress, DLG_KEY_UP);
+
+    auto rightPress = [this]() { onButtonRightPress(); };
+    registerInput(EDGE_Button::RIGHT, EDGE_Event::PRESS, rightPress, DLG_KEY_DOWN);
+    registerInput(EDGE_Button::DOWN, EDGE_Event::PRESS, rightPress, DLG_KEY_DOWN);
+    registerInput(EDGE_Button::RIGHT, EDGE_Event::CLICK, rightPress, DLG_KEY_DOWN);
+    registerInput(EDGE_Button::DOWN, EDGE_Event::CLICK, rightPress, DLG_KEY_DOWN);
+
+    registerInput(EDGE_Button::OK, EDGE_Event::CLICK,[this]() { this->onButtonOkClick(); }, DLG_KEY_OK);
+    registerInput(EDGE_Button::OK, EDGE_Event::LONG_PRESS,[](){}, DLG_KEY_CANCEL);
+}
+
+void _4ShellWeavingScene::onSceneEnter()
+{
+    debugPrint(DebugFeature::SCENES, "_4ShellWeavingScene::onEnter");
     _instructionsShown = false;
     _segmentsWoven = 0;
     _successfulWeaveTime = 0;
 
-    if (_gameContext && _gameContext->renderer)
-    {
-        _collectorX = _gameContext->renderer->getWidth() / 2;
-    }
-    else
-    {
-        _collectorX = 128 / 2;
-        debugPrint("SCENES", "Warning: _4ShellWeavingScene::onEnter - GameContext or Renderer is null.");
-    }
+    _collectorX = _gameContext->renderer->getWidth() / 2;
 
     for (int i = 0; i < MAX_FRAGMENTS; ++i)
     {
@@ -82,47 +64,35 @@ void _4ShellWeavingScene::onEnter()
     _nextFragmentSpawnInterval = 1500 + random(0, 1000);
     setupNewPattern();
     resetSlots();
-    if (_dialogBox)
+    if (getDialogBox())
     {
-        String instructions = String(loc(StringKey::PREQUEL_STAGE4_TITLE)) + "\n" +
-                              String(loc(StringKey::PREQUEL_STAGE4_INST_LINE1)) + "\n" +
-                              String(loc(StringKey::PREQUEL_STAGE4_INST_LINE2)) + "\n" +
-                              String(loc(StringKey::PREQUEL_STAGE4_INST_LINE3));
-        _dialogBox->show(instructions.c_str());
+        getDialogBox()->show();
+        getDialogBox()->addText(loc(StringKey::PREQUEL_STAGE4_TITLE)).addText("\n")
+                    .addText(loc(StringKey::PREQUEL_STAGE4_INST_LINE1)).addText("\n")
+                    .addText(loc(StringKey::PREQUEL_STAGE4_INST_LINE2)).addText("\n")
+                    .addText(loc(StringKey::PREQUEL_STAGE4_INST_LINE3));
     }
     else
     {
         _instructionsShown = true;
     }
+    _stageStartTime = millis();
 }
 
-void _4ShellWeavingScene::onExit()
+void _4ShellWeavingScene::onSceneExit()
 {
-    debugPrint("SCENES", "_4ShellWeavingScene::onExit");
-    if (_dialogBox)
-        _dialogBox->close();
-    if (_gameContext && _gameContext->inputManager)
-    {
-        _gameContext->inputManager->unregisterAllListenersForScene(this);
-    }
+    debugPrint(DebugFeature::SCENES, "_4ShellWeavingScene::onExit");
 }
 
-void _4ShellWeavingScene::update(unsigned long deltaTime)
+void _4ShellWeavingScene::onSceneUpdate(unsigned long deltaTime)
 {
     unsigned long currentTime = millis();
-    if (handleDialogKeyPress(GEM_KEY_OK))
-    {
-        if (_dialogBox && !_dialogBox->isActive() && !_instructionsShown)
-        {
-            _instructionsShown = true;
-            _stageStartTime = currentTime;
-        }
-        return;
-    }
+
     if (!_instructionsShown)
         return;
-    if (_effectsManager)
-        _effectsManager->update(currentTime);
+
+    if (getEffectsManager())
+        getEffectsManager()->update(currentTime);
     if (_successfulWeaveTime > 0 && currentTime - _successfulWeaveTime < WEAVE_SUCCESS_DISPLAY_MS)
     {
         return;
@@ -147,15 +117,13 @@ void _4ShellWeavingScene::update(unsigned long deltaTime)
     }
 }
 
-void _4ShellWeavingScene::draw(Renderer &renderer)
+void _4ShellWeavingScene::onSceneDraw(Renderer &renderer)
 { 
-    if (!_gameContext || !_gameContext->display)
-        return;                         
     U8G2 *u8g2 = _gameContext->display; 
     int rOffsetX = renderer.getXOffset();
     int rOffsetY = renderer.getYOffset();
-    if (_effectsManager)
-        _effectsManager->applyEffectOffset(rOffsetX, rOffsetY);
+    if (getEffectsManager())
+        getEffectsManager()->applyEffectOffset(rOffsetX, rOffsetY);
     for (int i = 0; i < renderer.getWidth(); i += 8)
     {
         for (int j = 0; j < renderer.getHeight(); j += 8)
@@ -170,7 +138,7 @@ void _4ShellWeavingScene::draw(Renderer &renderer)
     drawShellProgress(renderer);
     if (_successfulWeaveTime > 0 && millis() - _successfulWeaveTime < WEAVE_SUCCESS_DISPLAY_MS)
     {
-        u8g2->setFont(u8g2_font_6x10_tf);
+        u8g2->setFont(FONT_MEDIUM);
         const char *successMsg = "Segment Woven!";
         int msgWidth = u8g2->getStrWidth(successMsg);
         u8g2->setDrawColor(0);
@@ -178,9 +146,9 @@ void _4ShellWeavingScene::draw(Renderer &renderer)
         u8g2->setDrawColor(1);
         u8g2->drawStr(renderer.getXOffset() + (renderer.getWidth() - msgWidth) / 2, renderer.getYOffset() + renderer.getHeight() / 2 - 5, successMsg);
     }
-    if (_dialogBox && _dialogBox->isActive())
+    if (getDialogBox() && getDialogBox()->isActive())
     {
-        _dialogBox->draw();
+        getDialogBox()->draw();
     }
 }
 
@@ -212,8 +180,6 @@ void _4ShellWeavingScene::onButtonOkClick()
 
 void _4ShellWeavingScene::spawnFragment()
 {
-    if (!_gameContext || !_gameContext->renderer)
-        return;
     Renderer &r = *_gameContext->renderer;
     int availableSlot = -1;
     for (int i = 0; i < MAX_FRAGMENTS; ++i)
@@ -230,14 +196,13 @@ void _4ShellWeavingScene::spawnFragment()
     frag.active = true;
     frag.x = random(0, r.getWidth() - 5);
     frag.y = 0;
-    frag.vy = 0.3f + (float)random(0, 41) / 100.0f;
+    // FASTER FRAGMENT FALL SPEED (was 0.3f + random(0,41))
+    frag.vy = 1.5f + (float)random(0, 100) / 100.0f; 
     frag.type = static_cast<ShellFragmentType>(random(1, (int)ShellFragmentType::_TYPE_COUNT));
     frag.displayChar = getCharForFragmentType(frag.type);
 }
 void _4ShellWeavingScene::updateFragments(unsigned long currentTime)
 {
-    if (!_gameContext || !_gameContext->renderer)
-        return;
     int screenHeight = _gameContext->renderer->getHeight();
     for (int i = 0; i < MAX_FRAGMENTS; ++i)
     {
@@ -253,7 +218,7 @@ void _4ShellWeavingScene::updateFragments(unsigned long currentTime)
 }
 void _4ShellWeavingScene::checkCollection()
 {
-    if (!_gameContext || !_gameContext->renderer || _successfulWeaveTime > 0)
+    if (_successfulWeaveTime > 0)
         return;
     int collectorCenterX = _collectorX + COLLECTOR_WIDTH / 2;
     int collectorCatchY = _gameContext->renderer->getHeight() - COLLECTOR_Y_OFFSET;
@@ -265,29 +230,29 @@ void _4ShellWeavingScene::checkCollection()
             bool yMatch = (_fragments[i].y >= collectorCatchY - COLLECTION_RADIUS && _fragments[i].y <= collectorCatchY + COLLECTION_RADIUS / 2.0f);
             if (xMatch && yMatch)
             {
-                if (_currentSlots[_currentSlotIndex] == ShellFragmentType::NONE)
+                if (_currentSlotIndex < PATTERN_LENGTH && _currentSlots[_currentSlotIndex] == ShellFragmentType::NONE)
                 {
                     if (_fragments[i].type == _targetPattern[_currentSlotIndex])
                     {
                         _currentSlots[_currentSlotIndex] = _fragments[i].type;
                         _fragments[i].active = false;
-                        debugPrintf("SCENES", "Collected correct fragment %c for slot %d", getCharForFragmentType(_fragments[i].type), _currentSlotIndex);
-                        if (_effectsManager)
-                            _effectsManager->triggerScreenShake(1, 100);
+                        debugPrintf(DebugFeature::SCENES, "Collected correct fragment %c for slot %d\r\n", getCharForFragmentType(_fragments[i].type), _currentSlotIndex);
+                        if (getEffectsManager())
+                            getEffectsManager()->triggerScreenShake(1, 100);
                         _currentSlotIndex++;
                         if (_currentSlotIndex >= PATTERN_LENGTH)
                         {
                             _segmentsWoven++;
                             _successfulWeaveTime = millis();
-                            debugPrintf("SCENES", "Segment %d woven!", _segmentsWoven);
+                            debugPrintf(DebugFeature::SCENES, "Segment %d woven!\r\n", _segmentsWoven);
                         }
                     }
                     else
                     {
-                        debugPrintf("SCENES", "Incorrect fragment %c for slot %d (Needed %c). Fragment lost.", getCharForFragmentType(_fragments[i].type), _currentSlotIndex, getCharForFragmentType(_targetPattern[_currentSlotIndex]));
+                        debugPrintf(DebugFeature::SCENES, "Incorrect fragment %c for slot %d (Needed %c). Fragment lost.\r\n", getCharForFragmentType(_fragments[i].type), _currentSlotIndex, getCharForFragmentType(_targetPattern[_currentSlotIndex]));
                         _fragments[i].active = false;
-                        if (_effectsManager)
-                            _effectsManager->triggerScreenShake(2, 150);
+                        if (getEffectsManager())
+                            getEffectsManager()->triggerScreenShake(2, 150);
                     }
                     return;
                 }
@@ -303,13 +268,17 @@ void _4ShellWeavingScene::setupNewPattern()
         _targetPattern[i] = static_cast<ShellFragmentType>(random(1, (int)ShellFragmentType::_TYPE_COUNT));
         patternStr += getCharForFragmentType(_targetPattern[i]);
     }
-    debugPrint("SCENES", patternStr.c_str());
+    debugPrint(DebugFeature::SCENES, patternStr.c_str());
 }
 void _4ShellWeavingScene::resetSlots()
 {
     for (int i = 0; i < PATTERN_LENGTH; ++i)
     {
         _currentSlots[i] = ShellFragmentType::NONE;
+        // Ensure _targetPattern is initialized safely initially just in case
+        if (_targetPattern[i] < ShellFragmentType::NONE || _targetPattern[i] >= ShellFragmentType::_TYPE_COUNT) {
+            _targetPattern[i] = ShellFragmentType::TYPE_A;
+        }
     }
     _currentSlotIndex = 0;
 }
@@ -329,10 +298,8 @@ char _4ShellWeavingScene::getCharForFragmentType(ShellFragmentType type)
 }
 void _4ShellWeavingScene::drawFragments(Renderer &renderer)
 {
-    if (!_gameContext || !_gameContext->display)
-        return;
     U8G2 *u8g2 = _gameContext->display;
-    u8g2->setFont(u8g2_font_5x7_tf);
+    u8g2->setFont(FONT_MEDIUM);
     for (int i = 0; i < MAX_FRAGMENTS; ++i)
     {
         if (_fragments[i].active)
@@ -344,8 +311,6 @@ void _4ShellWeavingScene::drawFragments(Renderer &renderer)
 }
 void _4ShellWeavingScene::drawCollector(Renderer &renderer)
 {
-    if (!_gameContext || !_gameContext->display || !_gameContext->renderer)
-        return;
     U8G2 *u8g2 = _gameContext->display;
     Renderer &r_ref = *_gameContext->renderer;
     int collectorY = r_ref.getHeight() - COLLECTOR_Y_OFFSET - COLLECTOR_HEIGHT;
@@ -356,8 +321,6 @@ void _4ShellWeavingScene::drawCollector(Renderer &renderer)
 }
 void _4ShellWeavingScene::drawWeavingUI(Renderer &renderer)
 {
-    if (!_gameContext || !_gameContext->display || !_gameContext->renderer)
-        return;
     U8G2 *u8g2 = _gameContext->display;
     Renderer &r_ref = *_gameContext->renderer;
     int uiY = renderer.getYOffset() + 5;
@@ -365,7 +328,7 @@ void _4ShellWeavingScene::drawWeavingUI(Renderer &renderer)
     int slotSpacing = 4;
     int totalSlotsWidth = PATTERN_LENGTH * slotBoxSize + (PATTERN_LENGTH - 1) * slotSpacing;
     int startX = renderer.getXOffset() + (r_ref.getWidth() - totalSlotsWidth) / 2;
-    u8g2->setFont(u8g2_font_6x10_tf);
+    u8g2->setFont(FONT_MEDIUM);
     for (int i = 0; i < PATTERN_LENGTH; ++i)
     {
         char targetChar[2] = {getCharForFragmentType(_targetPattern[i]), '\0'};
@@ -391,8 +354,6 @@ void _4ShellWeavingScene::drawWeavingUI(Renderer &renderer)
 }
 void _4ShellWeavingScene::drawShellProgress(Renderer &renderer)
 {
-    if (!_gameContext || !_gameContext->display || !_gameContext->renderer)
-        return;
     U8G2 *u8g2 = _gameContext->display;
     Renderer &r_ref = *_gameContext->renderer;
     int barWidth = 50;
@@ -410,30 +371,11 @@ void _4ShellWeavingScene::drawShellProgress(Renderer &renderer)
 
 void _4ShellWeavingScene::completeStage()
 {
-    debugPrint("SCENES", "_4ShellWeavingScene: Stage 4 Complete!");
-    if (_gameContext && _gameContext->gameStats && _gameContext->sceneManager)
-    {
-        _gameContext->gameStats->setCompletedPrequelStage(PrequelStage::STAGE_4_SHELLWEAVE_COMPLETE);
-        _gameContext->gameStats->setCompletedPrequelStage(PrequelStage::PREQUEL_FINISHED);
-        _gameContext->gameStats->addPoints(250);
-        _gameContext->gameStats->save();
-        _gameContext->sceneManager->requestSetCurrentScene("MAIN");
-    }
-    else
-    {
-        debugPrint("SCENES", "Error: Critical context members null in completeStage.");
-    }
+    debugPrint(DebugFeature::SCENES, "_4ShellWeavingScene: Stage 4 Complete!");
+    PrequelSceneBase::completeStage(PrequelStage::STAGE_4_SHELLWEAVE_COMPLETE, 250, "MAIN", true);
 }
 
-bool _4ShellWeavingScene::handleDialogKeyPress(uint8_t keyCode) {
-    if (_dialogBox && _dialogBox->isActive()) {
-        if (keyCode == GEM_KEY_OK) {
-            _dialogBox->close();
-            _instructionsShown = true;
-            _stageStartTime = millis();
-            return true;
-        }
-        return true; 
-    }
-    return false;
+void _4ShellWeavingScene::onStageComplete() {
+    // Stage-specific completion logic can be added here if needed
+    debugPrint(DebugFeature::SCENES, "Prequel Stage 4 onStageComplete called.");
 }

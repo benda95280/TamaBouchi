@@ -40,7 +40,7 @@ public:
     PathGenerator(); // Constructor can initialize noise
 
     // Generates a dynamic path based on noise
-    bool generateFlyingPath(std::vector<PathPoint>& outPath,
+    [[nodiscard]] bool generateFlyingPath(std::vector<PathPoint>& outPath,
                             unsigned long& estimatedDurationMs,
                             int screenW, int screenH,
                             const PathGenConfig& config = PathGenConfig()); // Use default config if none provided

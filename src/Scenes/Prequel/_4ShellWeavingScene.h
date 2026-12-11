@@ -1,12 +1,24 @@
+/* =========================================================================
+ * STAGE 4: SHELL WEAVING
+ * Goal: Weave the Tama's physical egg shell! Catch falling fragments to 
+ * recreate the specific target pattern displayed at the top of the screen.
+ * 
+ * Controls:
+ * - LEFT / RIGHT: Move the collector tray at the bottom of the screen.
+ * - OK: No active function (Watch the sky and catch the letters!)
+ * 
+ * Rule: You must catch the exact fragment (A, B, or C) required by the 
+ * *currently highlighted* empty slot in the pattern. Catching the wrong 
+ * fragment destroys it. Fill the pattern completely 3 times to win.
+ * ========================================================================= */
+
 #ifndef SHELL_WEAVING_SCENE_H
 #define SHELL_WEAVING_SCENE_H
 
-#include "Scene.h"
-#include "../../DialogBox/DialogBox.h"
+#include "PrequelSceneBase.h"
 #include <memory>
 #include <vector>
 #include "../../Helper/EffectsManager.h"
-#include "../../System/GameContext.h" 
 
 // Forward Declarations
 class Renderer;
@@ -29,26 +41,22 @@ struct ShellFragment
     char displayChar = ' ';
 };
 
-class _4ShellWeavingScene : public Scene
+class _4ShellWeavingScene : public PrequelSceneBase
 {
 public:
     _4ShellWeavingScene();
     ~_4ShellWeavingScene() override;
 
-    // This is a scene-specific init method, not an override of the base class.
-    void init(GameContext &context); 
-    void onEnter() override;
-    void onExit() override;
-    void update(unsigned long deltaTime) override;
-    void draw(Renderer &renderer) override; 
-
-    DialogBox *getDialogBox() override { return _dialogBox.get(); }
+    void onSceneInit() override;
+    void onSceneEnter() override;
+    void onSceneExit() override;
+    void onSceneUpdate(unsigned long deltaTime) override;
+    void onSceneDraw(Renderer& renderer) override;
+    void registerSceneInputs() override;
+    
+    void onStageComplete() override;
 
 private:
-    std::unique_ptr<DialogBox> _dialogBox;
-    std::unique_ptr<EffectsManager> _effectsManager;
-    bool _instructionsShown = false;
-
     static const int MAX_FRAGMENTS = 8;
     ShellFragment _fragments[MAX_FRAGMENTS];
     unsigned long _lastFragmentSpawnTime = 0;
@@ -58,7 +66,7 @@ private:
     const int COLLECTOR_Y_OFFSET = 5;
     const int COLLECTOR_WIDTH = 10;
     const int COLLECTOR_HEIGHT = 5;
-    const int COLLECTOR_SPEED = 3;
+    const int COLLECTOR_SPEED = 8;
     const int COLLECTION_RADIUS = 8;
 
     static const int PATTERN_LENGTH = 3;
@@ -74,13 +82,9 @@ private:
     unsigned long _stageStartTime = 0;
     const unsigned long STAGE_DURATION_MS = 15000;
 
-    // Scene-specific context pointer
-    GameContext* _gameContext = nullptr;
-
     void onButtonLeftPress();
     void onButtonRightPress();
     void onButtonOkClick();
-    bool handleDialogKeyPress(uint8_t keyCode);
 
     void completeStage();
     void spawnFragment();

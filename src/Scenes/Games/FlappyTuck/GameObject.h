@@ -2,6 +2,7 @@
 
 #include "Renderer.h"
 #include <Arduino.h> // For basic types if needed
+#include "../../../Helper/Geometry.h"
 
 // Forward declaration
 class FlappyTuckScene; // To allow passing scene context if absolutely needed (try to avoid)
@@ -35,7 +36,7 @@ public:
     virtual bool isOffScreen() const = 0;
 
     // Check collision with the bird (specific to Flappy Tuck for now)
-    virtual bool collidesWith(float birdX, float birdY, float birdRadius) const = 0;
+    virtual bool collidesWith(const Geometry::Rect& birdRect) const = 0;
 
     // Getters for common properties needed by the scene (like positioning/scoring)
     virtual int getX() const = 0;
@@ -60,12 +61,10 @@ public:
 protected:
     // Allow derived classes access to common properties if needed
     int x = 0; // Keep for Pipe, but other objects might use float _x
-    Renderer& _renderer; // <<< ADDED: Renderer reference for new GameObjects
+    Renderer* _renderer; // <<< CHANGED TO POINTER: to allow assignment/pooling
 
     // Constructor for GameObject to initialize renderer
-    GameObject(Renderer& rendererRef) : _renderer(rendererRef), x(0) {} // Initialize x here too
-    // Default constructor for classes like Pipe that don't use _renderer directly yet
-    // Make this one also initialize _renderer safely, perhaps pass from FlappyTuckScene.
-    // For now, the existing Pipe constructor doesn't call a GameObject constructor.
-    GameObject() : _renderer(*(Renderer*)nullptr), x(0) {} // Needs a valid ref or handle this differently
+    GameObject(Renderer& rendererRef) : x(0), _renderer(&rendererRef) {} 
+    // Default constructor for classes like Pipe and for array pooling
+    GameObject() : x(0), _renderer(nullptr) {} 
 };

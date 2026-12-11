@@ -1,9 +1,9 @@
 #ifndef EFFECTS_MANAGER_H
 #define EFFECTS_MANAGER_H
 
-#include <Arduino.h>
-#include <array>
-#include <algorithm> // For std::fill, std::swap
+#include <Arduino.h> 
+#include <vector> 
+#include <algorithm> // <<< NEW INCLUDE for std::swap (or use a manual swap)
 
 // Forward declaration
 class Renderer;
@@ -14,47 +14,74 @@ public:
     EffectsManager(Renderer& renderer);
 
     // --- Screen Shake ---
-    void triggerScreenShake(int magnitude = 1, unsigned long durationMs = 200);
+    enum class ShakePower : uint8_t {
+        VERY_LIGHT = 1,
+        LIGHT = 2,
+        MEDIUM = 3,
+        HEAVY = 4,
+        EXTREME = 5
+    };
+    void triggerScreenShake(ShakePower power = ShakePower::LIGHT, unsigned long durationMs = 200);
+    void triggerScreenShake(int magnitude, unsigned long durationMs = 200); // Legacy support
     void applyEffectOffset(int& xOffset, int& yOffset); 
     bool isShaking() const;
 
-    // --- Fade Out To Black (Persistent Pixel Dissolve Overlay) ---
+    // --- Fade In / Fade Out Screen Effect ---
     void triggerFadeOutToBlack(unsigned long durationMs = 2000);
-    bool isFadingOutToBlack() const; 
-    bool isFadeOutToBlackCompleted() const; 
-    void drawFadeOutOverlay();          
-    void resetFadeOut(); 
+    void triggerFadeInFromBlack(unsigned long durationMs = 2000);
+    bool isFading() const; 
+    bool isFadeOutComplete() const;
+    bool isFadeInComplete() const;
+    void drawFadeOverlay();
+    void resetFade(); 
+    void resetFadeOut(); // Aliased to resetFade for backward compatibility
+
+    // --- Shooting Star ---
+    bool triggerShootingStar();
+    void drawShootingStar();
 
     void update(unsigned long currentTime); 
 
 private:
     Renderer& _renderer; 
 
+    // Shooting Star State
+    struct ShootingStar {
+        bool active = false;
+        float x = 0, y = 0;
+        float vx = 0, vy = 0;
+        int tailLength = 0;
+    };
+    ShootingStar _shootingStar;
+
     // Screen Shake State
     bool _isShaking = false;
+    unsigned long _shakeStartTime = 0;
     unsigned long _shakeEndTime = 0;
-    int _shakeMagnitude = 1;
+    float _baseShakeMagnitude = 0.0f;
+    float _currentShakeMagnitude = 0.0f;
     static const unsigned long SCREEN_SHAKE_DEFAULT_DURATION_MS = 200;
 
-    // Fade Out To Black State
-    bool _isFadingOutToBlack = false;
-    bool _isFadeOutToBlackCompleted = false; 
-    unsigned long _fadeOutToBlackStartTime = 0;
-    unsigned long _fadeOutToBlackDurationMs = 2000;
+    // Fade In/Out State
+    enum class FadeMode : uint8_t {
+        NONE,
+        FADING_OUT,
+        FADE_OUT_COMPLETE,
+        FADING_IN,
+        FADE_IN_COMPLETE
+    };
+    FadeMode _fadeMode = FadeMode::NONE;
+    unsigned long _fadeStartTime = 0;
+    unsigned long _fadeDurationMs = 2000;
     float _fadeOutTargetCoverage = 0.0f; 
 
-    // Consider making FADE_PIXEL_CHUNK_SIZE configurable or slightly larger
+    std::vector<bool> _fadeOverlayMask; 
+    int _fadeMaskWidthChunks = 0;
+    int _fadeMaskHeightChunks = 0;
     static const int FADE_PIXEL_CHUNK_SIZE = 2; // Try 4 or 8 if still laggy
-    static constexpr int FADE_MASK_WIDTH_CHUNKS  = (128 + FADE_PIXEL_CHUNK_SIZE - 1) / FADE_PIXEL_CHUNK_SIZE;
-    static constexpr int FADE_MASK_HEIGHT_CHUNKS = (64  + FADE_PIXEL_CHUNK_SIZE - 1) / FADE_PIXEL_CHUNK_SIZE;
-    static constexpr int FADE_MASK_SIZE = FADE_MASK_WIDTH_CHUNKS * FADE_MASK_HEIGHT_CHUNKS;
 
-    std::array<bool, FADE_MASK_SIZE> _fadeOverlayMask{};
-
-    // --- FISHER-YATES FADE ---
-    std::array<int, FADE_MASK_SIZE> _shuffledChunkIndices{};
-    int _nextChunkToBlackenIndex = 0;
-    // --- END FISHER-YATES FADE ---
+    std::vector<int> _shuffledChunkIndices;
+    int _processedChunkIndex = 0;
 };
 
 #endif // EFFECTS_MANAGER_H
