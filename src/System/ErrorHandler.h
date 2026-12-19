@@ -102,9 +102,9 @@ inline void handleError(DebugFeature feature, const char* message,
             
         case ErrorSeverity::FATAL:
             if (Serial) Serial.println("  Action: System halted");
-            // Halt - requires manual reset
+            // Halt - requires manual reset (do not call delay() with interrupts disabled)
             noInterrupts();
-            while(1) { delay(1000); }
+            while(1) { __asm__ __volatile__("nop"); }
             break;
     }
 }

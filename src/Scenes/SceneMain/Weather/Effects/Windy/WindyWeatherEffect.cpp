@@ -6,11 +6,12 @@
 #include "DebugUtils.h"
 #include "SerialForwarder.h"
 #include "Renderer.h"
+#include "Helper/DrawColorGuard.h"
 #include "Helper/Geometry.h" // <<< NEW INCLUDE
 
 WindyWeatherEffect::WindyWeatherEffect(GameContext& context)
     : WeatherEffectBase(context) {
-    if (_context.serialForwarder) _context.serialForwarder->println("WindyWeatherEffect created");
+    debugPrint(DebugFeature::WEATHER, "WindyWeatherEffect created");
 }
 
 WindyWeatherEffect::~WindyWeatherEffect() {
@@ -18,15 +19,18 @@ WindyWeatherEffect::~WindyWeatherEffect() {
 
 void WindyWeatherEffect::init(unsigned long currentTime) {
     initWindLines();
-    if (_context.serialForwarder) _context.serialForwarder->println("WindyWeatherEffect init");
+    debugPrint(DebugFeature::WEATHER, "WindyWeatherEffect init");
 }
 
 void WindyWeatherEffect::update(unsigned long currentTime) {
+    if (fabsf(_currentWindFactor) < 0.6f) {
+        return; // Wind lines are not drawn below this threshold
+    }
     updateWindLines();
 }
 
 void WindyWeatherEffect::initWindLines() {
-    if (!_context.renderer || !_windLines) return;
+    if (!_context.renderer) return;
     int screenW = _context.renderer->getWidth();
     int screenH = _context.renderer->getHeight();
     for (int i = 0; i < MAX_WIND_LINES; ++i) {
@@ -40,7 +44,7 @@ void WindyWeatherEffect::initWindLines() {
 }
 
 void WindyWeatherEffect::updateWindLines() {
-    if (!_context.renderer || !_windLines) return;
+    if (!_context.renderer) return;
     int screenW = _context.renderer->getWidth();
     int screenH = _context.renderer->getHeight();
     for (int i = 0; i < MAX_WIND_LINES; ++i) {
@@ -102,10 +106,8 @@ void WindyWeatherEffect::drawForeground() {
 
     if (!_context.display) return;
     U8G2* u8g2 = _context.display;
-    uint8_t originalColor = u8g2->getDrawColor();
-    u8g2->setDrawColor(2); // XOR
+    DrawColorGuard colorGuard(u8g2, 2); // XOR
     drawWindLines();
-    u8g2->setDrawColor(originalColor);
 }
 
 WeatherType WindyWeatherEffect::getType() const {

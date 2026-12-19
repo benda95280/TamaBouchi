@@ -1,7 +1,7 @@
 #ifndef CHARACTER_MANAGER_H
 #define CHARACTER_MANAGER_H
 #include <array>
-#include <vector>
+#include <span>
 #include <cstdint>
 #include "GameStats.h"
 #include "../Helper/GraphicAssetTypes.h" // <<< MODIFIED: Include new path
@@ -12,7 +12,6 @@ extern SerialForwarder *forwardedSerial_ptr;
 
 // Maximum number of character levels supported
 static constexpr uint32_t MAX_CHARACTER_LEVELS = 10;
-static const int MAX_GRAPHIC_TYPES = 15; // Or whatever your max enum value is
 
 enum class GraphicType
 {
@@ -32,7 +31,7 @@ enum class GraphicType
 struct CharacterLevelData
 {
     uint32_t level = 0;
-    std::vector<Sickness> availableSicknesses;
+    std::span<const Sickness> availableSicknesses{};
     // --- Config flags for needs ---
     bool canBeHungry = true; // Default to true for higher levels
     bool canPoop = true;     // Default to true for higher levels
@@ -61,7 +60,7 @@ public:
     // --- End MOVED and new methods ---
 
     [[nodiscard]] uint32_t getCurrentManagedLevel() const;
-    [[nodiscard]] const std::vector<Sickness> &getAvailableSicknesses() const;
+    [[nodiscard]] std::span<const Sickness> getAvailableSicknesses() const;
 
 private:
     CharacterManager();
@@ -69,7 +68,7 @@ private:
     static CharacterManager *_instance;
     
     // [OPTIMIZATION] Replaced std::map with fixed-size array to reduce memory overhead
-    // Using a parallel validity array instead of std::optional for C++14 compatibility
+    // Using a parallel validity array instead of std::optional to avoid wrapper overhead
     CharacterLevelData _levelDataArray[MAX_CHARACTER_LEVELS];
     bool _levelDataValid[MAX_CHARACTER_LEVELS] = {false};
     const CharacterLevelData *_currentLevelData = nullptr;

@@ -53,8 +53,6 @@ public:
     void onSceneUpdate(unsigned long deltaTime) override;
     void onSceneDraw(Renderer& renderer) override;
     void registerSceneInputs() override;
-    
-    void onStageComplete() override;
 
 private:
     static const int MAX_FRAGMENTS = 8;
@@ -79,8 +77,6 @@ private:
 
     unsigned long _successfulWeaveTime = 0;
     const unsigned long WEAVE_SUCCESS_DISPLAY_MS = 1000;
-    unsigned long _stageStartTime = 0;
-    const unsigned long STAGE_DURATION_MS = 15000;
 
     void onButtonLeftPress();
     void onButtonRightPress();

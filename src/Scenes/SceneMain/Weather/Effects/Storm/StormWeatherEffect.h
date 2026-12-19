@@ -2,17 +2,8 @@
 #define STORM_WEATHER_EFFECT_H
 
 #include "Scenes/SceneMain/Weather/Effects/WeatherEffectBase.h"
-#include "Animator.h" 
-#include <vector>
-#include <memory>
 #include "System/GameContext.h"
 #include "Helper/GraphicAssetTypes.h"
-
-// Forward declaration of the bitmap data to keep the header clean
-extern const unsigned char epd_bitmap_strike1[] PROGMEM;
-extern const unsigned char epd_bitmap_strike2[] PROGMEM;
-extern const unsigned char epd_bitmap_strike3[] PROGMEM;
-
 
 class StormWeatherEffect : public WeatherEffectBase {
 public:
@@ -29,14 +20,14 @@ private:
     // --- All Rain and Wind members have been removed ---
 
     struct LightningStrike {
-        Animator animator;
-        int x = 0; 
-        int y = 0; 
-        StrikeType type; 
+        const GraphicAssetData* asset = nullptr;
+        int x = 0;
+        int y = 0;
+        unsigned long lastFrameTime = 0;
+        int currentFrame = 0;
+        StrikeType type = StrikeType::SMALL_1;
         bool screenFlash = false;
         bool isActive = false;
-
-        LightningStrike(Renderer& renderer) : animator(renderer), type(StrikeType::SMALL_1) {}
     };
     static const int MAX_SIMULTANEOUS_STRIKES = 3;
     LightningStrike _strikes[MAX_SIMULTANEOUS_STRIKES];
@@ -51,10 +42,9 @@ private:
     unsigned long _fullscreenStrikeCountLastMinute = 0;
     unsigned long _lastMinuteBoundaryFullscreen = 0;
     static const int MAX_FULLSCREEN_STRIKES_PER_MINUTE = 2;
-    static const unsigned long STRIKE_ANIM_FRAME_DURATION_MS = 80;
 
     void triggerLightning(unsigned long currentTime);
-    void updateLightningStrikes();
+    void updateLightningStrikes(unsigned long currentTime);
     bool drawLightningStrikes(); 
     bool isFlashing() const; 
 

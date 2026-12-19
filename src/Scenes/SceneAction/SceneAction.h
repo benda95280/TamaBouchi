@@ -2,8 +2,6 @@
 #define SCENE_ACTION_H
 
 #include "../BaseGameScene.h"
-#include <vector>
-#include <memory>
 #include "ActionGraphics.h" 
 #include "Localization.h" 
 #include "../../Helper/GraphicAssetTypes.h"
@@ -85,10 +83,14 @@ private:
     GridAction _pendingAction;                 
     int _animatingIconIndex; 
     void moveSelection(int colDelta, int rowDelta);
-    void setupGridForContext(ActionMenuContext context); 
+    void setupGridForContext(ActionMenuContext context);
+    void switchToContext(ActionMenuContext context);
+    bool handleContextNavigation(GridAction action);
     void performGridAction(GridAction action);           
     void updateHoveredItemName();                        
-    StringKey getActionNameKey(GridAction action);       
+    StringKey getActionNameKey(GridAction action);
+    void applyMedicine(GameStats* gs, const char* logName, bool canCure, uint8_t healthGain,
+                       uint8_t happinessGain, const char* curedMsg, const char* curedLog);       
 
     void doCleaningDouche(GameStats* gs);
     bool doCleaningToilet(GameStats* gs); 
@@ -105,8 +107,6 @@ private:
 
     void onNavLeft();
     void onNavRight();
-    void onNavUp();
-    void onNavDown();
     void onSelect();
     void onLongPressExit(); 
 

@@ -51,42 +51,16 @@ void BenchPage14_PageFlipBlit::run(const BenchmarkTestData& data) {
     alignas(16) uint8_t targetBuffer[1024];
     constexpr int FRAMES = 200;
 
-    // 1. Lambda getPix/setPix (BASELINE)
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < FRAMES; ++i) {
-            memset(targetBuffer, 0, 1024);
-            blit_LambdaPixel(targetBuffer, data.curBuffer.data(), 128, 64);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[0] = { "Lambda Pixel", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / FRAMES, 1.0f };
-    }
-
-    // 2. Direct Page Addressing
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < FRAMES; ++i) {
-            memset(targetBuffer, 0, 1024);
-            blit_DirectPage(targetBuffer, data.curBuffer.data(), 128, 64);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[1] = { "Direct Page", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / FRAMES, _results[0].avgCycles / (static_cast<float>(diff) / FRAMES) };
-    }
-
-    // 3. 32-bit Column Word Blit
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < FRAMES; ++i) {
-            memset(targetBuffer, 0, 1024);
-            blit_ColumnWord32(targetBuffer, data.curBuffer.data(), 128, 64);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[2] = { "Word32 Blit", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / FRAMES, _results[0].avgCycles / (static_cast<float>(diff) / FRAMES) };
-    }
+    _results[0] = runBenchmarkVoid("Lambda Pixel", FRAMES, static_cast<float>(FRAMES), 0.0f, [&](int) {
+        memset(targetBuffer, 0, 1024);
+        blit_LambdaPixel(targetBuffer, data.curBuffer.data(), 128, 64);
+    });
+    _results[1] = runBenchmarkVoid("Direct Page", FRAMES, static_cast<float>(FRAMES), _results[0].avgCycles, [&](int) {
+        memset(targetBuffer, 0, 1024);
+        blit_DirectPage(targetBuffer, data.curBuffer.data(), 128, 64);
+    });
+    _results[2] = runBenchmarkVoid("Word32 Blit", FRAMES, static_cast<float>(FRAMES), _results[0].avgCycles, [&](int) {
+        memset(targetBuffer, 0, 1024);
+        blit_ColumnWord32(targetBuffer, data.curBuffer.data(), 128, 64);
+    });
 }

@@ -58,7 +58,6 @@ private:
     
     // Bird sprite properties - UPDATED
     static const int BIRD_SPRITE_WIDTH = 5;
-    static const int BIRD_SPRITE_HEIGHT = 3; // Height of a single frame
     static const int BIRD_FRAME_COUNT = 2;
     static const unsigned long BIRD_FRAME_DURATION_MS = 250;
     // BIRD_BYTES_PER_FRAME removed - format is now handled by GeneratedAssets (RLE_2BPP or 2BPP)
@@ -75,7 +74,6 @@ private:
 
     // Wavy movement constants
     static const int BIRD_WAVE_AMPLITUDE = 3; // +/- 3 pixels
-    static const unsigned long BIRD_WAVE_TRANSITION_DURATION_MS = 2000;
     static const unsigned long MIN_WAVE_INTERVAL_MS = 2000;
     static const unsigned long MAX_WAVE_INTERVAL_MS = 6000;
 

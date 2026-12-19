@@ -1,11 +1,10 @@
 #ifndef PROCEDURAL_BACKGROUND_H
 #define PROCEDURAL_BACKGROUND_H
 
-#include "FastNoiseLite.h"
 #include "../../System/GameContext.h"
 #include "Renderer.h"
-#include <vector>
-#include <memory>
+#include <array>
+#include <cstdint>
 #include "SceneObject.h"
 
 // Simple Rect struct for bounding boxes
@@ -31,16 +30,12 @@ public:
     void update(unsigned long currentTime, float windFactor); 
     
     void drawBackgroundLayers(Renderer& renderer);
-    void drawForegroundLayers(Renderer& renderer); // Kept for consistency, remains empty
     void drawSkyAndCelestialBodies(Renderer& renderer);
 
 
 private:
     GameContext* _context;
-    FastNoiseLite _noise;
-    FastNoiseLite _skyNoise;
-    
-    float _animationOffsetX = 0.0f; 
+
     float _sunRayAnimationPhase = 0.0f;
     unsigned long _lastSunRayUpdateTime = 0;
 
@@ -51,13 +46,16 @@ private:
     static constexpr int MAX_HERBS = 8;
     static constexpr int MAX_LAKES = 2;
 
+    static constexpr int MAX_SCENE_OBJECTS = MAX_TREES + MAX_ROCKS + MAX_FLOWERS + MAX_HERBS + MAX_LAKES;
+
     TreeObject _treePool[MAX_TREES];
     RockObject _rockPool[MAX_ROCKS];
     FlowerObject _flowerPool[MAX_FLOWERS];
     HerbObject _herbPool[MAX_HERBS];
     LakeObject _lakePool[MAX_LAKES];
 
-    std::vector<SceneObject*> _activeSceneObjects;
+    std::array<SceneObject*, MAX_SCENE_OBJECTS> _activeSceneObjects{};
+    uint8_t _activeSceneObjectCount = 0;
     
     // Constellation data
     uint32_t _currentGeneratedDay = 0xFFFFFFFF;
@@ -69,7 +67,6 @@ private:
     std::array<int8_t, SCREEN_WIDTH> _groundOffsets; // Pre-calculated ground line offsets
 
     // Cached celestial state (updated during update() to avoid per-frame math)
-    float _cachedTimeOfDay = 0.25f;
     int _cachedSunX = 0;
     int _cachedSunY = 0;
     int _cachedMoonX = 0;
@@ -81,6 +78,24 @@ private:
     float _cachedRayScale = 0.0f;
     float _cachedMoonAlpha = 0.0f;
     bool _cachedIsSunny = false;
+
+    struct SunRaySegment {
+        int16_t x1 = 0;
+        int16_t y1 = 0;
+        int16_t x2 = 0;
+        int16_t y2 = 0;
+        bool active = false;
+    };
+    static constexpr int SUN_RADIUS = 5;
+    static constexpr uint8_t SUN_RAY_COUNT = 8;
+    std::array<SunRaySegment, SUN_RAY_COUNT> _cachedSunRays{};
+    bool _sunRaysCacheValid = false;
+    int _cachedRaysSunX = 0;
+    int _cachedRaysSunY = 0;
+    float _cachedRaysPhase = 0.0f;
+    float _cachedRaysScale = 0.0f;
+    int _cachedRaysWidth = 0;
+    int _cachedRaysHeight = 0;
 
     void generateSceneObjects(const Rect& charHomeRect);
     void generateNightSky(uint32_t inGameDay);

@@ -2,6 +2,8 @@
 #define PREQUEL_SCENE_BASE_H
 
 #include "../BaseGameScene.h"
+#include "Localization.h"
+#include <initializer_list>
 #include <memory>
 
 // Forward declarations for PrequelStage enum
@@ -13,20 +15,11 @@ public:
     virtual ~PrequelSceneBase() override = default;
 
     virtual void onSceneInit() = 0;
-    virtual void onStageComplete() = 0;
 
     bool handleDialogKeyPress(uint8_t keyCode) override;
 
-    /**
-     * Handles the common logic for when the OK button is pressed during instructions.
-     * Returns true if the event was handled (e.g. instructions were dismissed).
-     */
-    bool handleInstructionOkClick();
-
 protected:
     bool _instructionsShown = false;
-
-    bool checkOkButtonLongPress();
 
     /**
      * Consolidates stage completion logic shared across all Prequel scenes.
@@ -39,11 +32,22 @@ protected:
     void completeStage(PrequelStage stage, int points, const char* nextScene, bool finished = false);
 
     /**
-     * Draws a progress bar at the bottom of the screen.
-     * @param renderer The renderer to draw with
-     * @param progress Current progress value (0.0 to 1.0)
+     * Shows sequential localized instruction lines in the shared DialogBox
+     * (or marks instructions shown immediately if no DialogBox exists).
      */
-    void drawProgressBar(Renderer& renderer, float progress);
+    void showInstructionLines(std::initializer_list<StringKey> lines);
+
+    void registerDualInput(EDGE_Button b1, EDGE_Button b2, EDGE_Event evt,
+                           const std::function<void()>& cb, uint8_t dlgKey = DLG_KEY_OK);
+    void registerDualEvents(EDGE_Button b1, EDGE_Button b2, std::initializer_list<EDGE_Event> evts,
+                            const std::function<void()>& cb, uint8_t dlgKey = DLG_KEY_OK);
+    void registerCancelLongPress();
+
+    /**
+     * Draws a progress bar at the bottom of the screen (or custom geometry).
+     */
+    void drawProgressBar(Renderer& renderer, float progress,
+                         int customWidth = -1, int barHeight = 5, int customY = -1, bool rounded = false);
 };
 
 #endif // PREQUEL_SCENE_BASE_H

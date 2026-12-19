@@ -7,6 +7,8 @@
 #include <Preferences.h>
 #include <algorithm>
 #include <atomic>
+#include <cstring>
+#include <type_traits>
 #include "Localization.h"
 #include "Scenes/SceneMain/Weather/WeatherTypes.h" // Include WeatherTypes enum
 
@@ -49,12 +51,14 @@ const Language LANGUAGE_UNINITIALIZED = static_cast<Language>(255);
  * All vital game state must be included here to minimize flash wear.
  */
 struct __attribute__((packed)) SaveBlob {
-    uint32_t magic = 0x54414D41; // "TAMA"
-    uint32_t version = 1;
+    static constexpr uint32_t MAGIC = 0x54414D41; // "TAMA"
+    static constexpr uint32_t CURRENT_VERSION = 2;
+
+    uint32_t magic = MAGIC;
+    uint32_t version = CURRENT_VERSION;
     uint64_t accumulatedRunningTime = 0;
     uint32_t playingTimeMinutes = 0;
     uint16_t weight = 1000;
-    uint8_t _pad1[2]; // Explicit padding to replace compiler padding (uint32_t alignment)
     uint32_t money = 0;
     uint32_t points = 0;
     uint8_t health = 100;
@@ -64,21 +68,26 @@ struct __attribute__((packed)) SaveBlob {
     uint8_t hunger = 0;
     uint8_t poopCount = 0;
     Sickness sickness = Sickness::NONE;
-    uint8_t _pad2[7]; // Explicit padding before uint64_t remainingSicknessMs
     uint64_t remainingSicknessMs = 0;
     bool isSleeping = false;
-    uint8_t _pad3[7]; // Explicit padding before uint64_t elapsedSleepMs
     uint64_t elapsedSleepMs = 0;
     Language selectedLanguage = LANGUAGE_UNINITIALIZED;
     WeatherType currentWeather = WeatherType::NONE;
-    uint8_t _pad4[2]; // Explicit padding before uint32_t remainingWeatherMs
     uint32_t remainingWeatherMs = 0;
     PrequelStage completedPrequelStage = PrequelStage::NONE;
-    uint8_t _pad5[3]; // Explicit padding before uint32_t backgroundSeed
     uint32_t backgroundSeed = 0;
     uint32_t flappyCoins = 0;
     uint32_t flappyHighScore = 0;
+
+    static SaveBlob createClean() {
+        SaveBlob blob;
+        memset(&blob, 0, sizeof(SaveBlob)); // Deterministic NVS bytes
+        blob.magic = MAGIC;
+        blob.version = CURRENT_VERSION;
+        return blob;
+    }
 };
+static_assert(std::is_trivially_copyable_v<SaveBlob>, "SaveBlob must remain trivially copyable for NVS serialization");
 
 struct GameStats {
     // --- Global Maximum Constants (SSOT) ---
@@ -136,6 +145,8 @@ private:
     void updateAgeBasedOnPoints();
     void updateGlobalLanguage();
     void checkAndApplyConsequences();
+    void setClampedStat(uint8_t& field, uint8_t value);
+    void applyStatResidue(uint8_t& field, float& residue);
     // --- End Private Helpers ---
 
 public:
@@ -156,7 +167,7 @@ public:
     void setHunger(uint8_t value);
     void setSickness(Sickness value, unsigned long durationMillis = 0, bool autoSave = true);
     void setIsSleeping(bool value, bool autoSave = true);
-    void setPoopCount(uint8_t value, bool autoSave = true);
+    void setPoopCount(uint8_t value);
     void setLanguage(Language value);
     void setWeather(WeatherType type, unsigned long nextChange);
     void setCompletedPrequelStage(PrequelStage stage);
@@ -168,10 +179,12 @@ public:
     [[nodiscard]] uint8_t getModifiedHappiness() const;
     [[nodiscard]] uint8_t getModifiedFatigue() const;
     [[nodiscard]] uint8_t getModifiedDirty() const;
-    [[nodiscard]] uint8_t getModifiedHealth() const;
     [[nodiscard]] uint32_t getInGameDays() const;
     [[nodiscard]] const char* getMoonPhaseString() const;
     [[nodiscard]] unsigned long getActiveRuntimeMs() const;
+    [[nodiscard]] inline float getTimeOfDayFraction() const {
+        return static_cast<float>(getActiveRuntimeMs() % GAME_DAY_DURATION_MS) / static_cast<float>(GAME_DAY_DURATION_MS);
+    }
     // --- End Getters ---
 
     // --- Status Checks & Info ---

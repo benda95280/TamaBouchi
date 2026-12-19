@@ -2,7 +2,6 @@
 #include "TrigUtils.h"
 #include <cmath>     // For trig, sqrt, abs, round, fmod
 #include <algorithm> // For std::min/max
-#include <vector>
 #include "../DebugUtils.h" // Include debug utilities
 #include "../GlobalMappings.h"
 
@@ -29,16 +28,14 @@ float PathGenerator::blendAngles(float angle1, float angle2, float weight2) {
 }
 
 bool PathGenerator::checkPathAngleConstraint(float newAngle, float lastAngle,
-                                            const std::vector<PathPoint>& currentPath,
+                                            const FixedPath& currentPath,
                                             const PathGenConfig& config) {
     if (currentPath.size() < 2) return true; // No constraint for the first segment
-    float minAngleRad = radians(config.minAngleDegrees);
+    float minAngleRad = config.minAngleDegrees * DEG_TO_RAD_F;
     if (minAngleRad <= 0.0f) return true; // Constraint disabled
 
-    // Calculate the absolute difference, handling wrap-around PI_F / -PI_F
-    float diff = fmodf(newAngle - lastAngle + PI_F, TWO_PI_F);
-    if (diff < 0) diff += TWO_PI_F;
-    float actualTurnAngle = fabsf(diff - PI_F);
+    // Calculate the absolute difference, handling wrap-around PI_F / -PI_F without fmodf
+    float actualTurnAngle = fabsf(normalizeAngle(newAngle - lastAngle));
     return actualTurnAngle >= minAngleRad;
 }
 
@@ -56,16 +53,16 @@ void PathGenerator::clampPointToBoundary(PathPoint& point, int margin, int scree
 }
 
 // --- Path Generation Logic (adapted from _1AwakeningSparkScene) ---
-bool PathGenerator::generateFlyingPath(std::vector<PathPoint>& outPath,
+bool PathGenerator::generateFlyingPath(FixedPath& outPath,
                                       unsigned long& estimatedDurationMs,
                                       int screenW, int screenH,
                                       const PathGenConfig& config) {
     outPath.clear();
-    outPath.reserve(config.maxPoints + 2);
     _noise.SetSeed(esp_random()); // Use a new seed each time
 
     int targetPointsThisPath = random(config.minPoints, config.maxPoints + 1);
-    debugPrintf(DebugFeature::PATH_GENERATOR, "PathGen Start: Target %d points. MinAngle=%.1f deg\r\n", targetPointsThisPath, config.minAngleDegrees);
+    debugPrintf(DebugFeature::PATH_GENERATOR, "PathGen Start: Target %d points. MinAngle=%.1f deg\r\n",
+                targetPointsThisPath, static_cast<double>(config.minAngleDegrees));
 
     PathPoint currentPoint;
     int startEdge = random(4);
@@ -130,7 +127,8 @@ bool PathGenerator::generateFlyingPath(std::vector<PathPoint>& outPath,
                         // debugPrintf(DebugFeature::PATH_GENERATOR, "    Angle Nudged - %.1f deg", degrees(config.angleNudgeRad));
                     } else {
                         // Nudging failed, try a more random deviation within allowed range from last angle
-                        float randomDeviation = radians(random(config.minAngleDegrees + 1, 180)) * (random(0,2)?1:-1); // Deviate more drastically but still within limits relative to *last* angle
+                        long minDevDeg = std::clamp(static_cast<long>(config.minAngleDegrees) + 1L, 0L, 179L);
+                        float randomDeviation = static_cast<float>(random(minDevDeg, 180L)) * DEG_TO_RAD_F * (random(0, 2) ? 1.0f : -1.0f);
                         potentialNextAngle = normalizeAngle(lastAngle + randomDeviation);
                         angleOk = checkPathAngleConstraint(potentialNextAngle, lastAngle, outPath, config); // Re-check (should pass by definition now)
                         if (!angleOk) {
@@ -161,7 +159,7 @@ bool PathGenerator::generateFlyingPath(std::vector<PathPoint>& outPath,
             if (distSq_check < minAllowedDist * minAllowedDist) {
                  // If clamped point is too close, indicates we might be stuck near a boundary
                  // Try a more drastic angle change on next attempt
-                 lastAngle = normalizeAngle(lastAngle + radians(random(90, 180) * (random(0,2)?1:-1))); // Random large turn
+                 lastAngle = normalizeAngle(lastAngle + static_cast<float>(random(90, 180) * (random(0,2)?1:-1)) * DEG_TO_RAD_F); // Random large turn
                 // debugPrint(DebugFeature::PATH_GENERATOR, "    Clamped point too close, forcing large turn.");
                  continue;
             }

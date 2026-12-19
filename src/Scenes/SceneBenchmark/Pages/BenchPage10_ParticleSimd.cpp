@@ -65,118 +65,54 @@ void BenchPage10_ParticleSimd::particleStep_OctaFPU(float* x, float* y, const fl
 }
 
 void BenchPage10_ParticleSimd::run(const BenchmarkTestData& data) {
-    // 1. Q16.16 Fixed Point (BASELINE)
-    {
-        volatile int32_t sink = 0;
-        int32_t px = 10 << 16, py = 20 << 16;
-        int32_t dt_fp = 0x00000800; // 0.033 in Q16
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
+    constexpr float kDiv = static_cast<float>(BenchmarkTestData::BENCH_ITERATIONS);
+    constexpr float dt = 0.033f;
 
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            int sIdx = i & 255;
-            int32_t vx_fp = static_cast<int32_t>(data.testVecX[sIdx] * 65536.0f);
-            int32_t vy_fp = static_cast<int32_t>(data.testVecY[sIdx] * 65536.0f);
-            particleStep_Q16(px, py, vx_fp, vy_fp, dt_fp);
-            sink += px + py;
-            asm volatile("" : "+r"(sink));
+    int32_t px_fp = 10 << 16, py_fp = 20 << 16;
+    int32_t dt_fp = 0x00000800; // 0.033 in Q16
+    _results[0] = runBenchmark<int32_t>("Q16.16 FP_MUL", BenchmarkTestData::BENCH_ITERATIONS, kDiv, 0.0f, [&](int i) {
+        int sIdx = i & 255;
+        int32_t vx_fp = static_cast<int32_t>(data.testVecX[sIdx] * 65536.0f);
+        int32_t vy_fp = static_cast<int32_t>(data.testVecY[sIdx] * 65536.0f);
+        particleStep_Q16(px_fp, py_fp, vx_fp, vy_fp, dt_fp);
+        return px_fp + py_fp;
+    });
+
+    float px = 10.0f, py = 20.0f;
+    _results[1] = runBenchmark<float>("Scalar Float", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        int sIdx = i & 255;
+        particleStep_Float(px, py, data.testVecX[sIdx], data.testVecY[sIdx], dt);
+        return px + py;
+    });
+
+    float px2[2] = {10.0f, 15.0f}, py2[2] = {20.0f, 25.0f}, vx2[2], vy2[2];
+    _results[2] = runBenchmark<float>("Dual FPU (2x)", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        int s1 = i & 255, s2 = (i + 1) & 255;
+        vx2[0] = data.testVecX[s1]; vx2[1] = data.testVecX[s2];
+        vy2[0] = data.testVecY[s1]; vy2[1] = data.testVecY[s2];
+        particleStep_DualFPU(px2, py2, vx2, vy2, dt);
+        return px2[0] + px2[1];
+    }, 2);
+
+    float px4[4] = {10.0f, 15.0f, 20.0f, 25.0f}, py4[4] = {20.0f, 25.0f, 30.0f, 35.0f}, vx4[4], vy4[4];
+    _results[3] = runBenchmark<float>("Quad FPU (4x)", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        for (int k = 0; k < 4; ++k) {
+            int s = (i + k) & 255;
+            vx4[k] = data.testVecX[s];
+            vy4[k] = data.testVecY[s];
         }
+        particleStep_QuadFPU(px4, py4, vx4, vy4, dt);
+        return px4[0] + px4[3];
+    }, 4);
 
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[0] = { "Q16.16 FP_MUL", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, 1.0f };
-    }
-
-    // 2. Scalar Float Hardware
-    {
-        volatile float sink = 0.0f;
-        float px = 10.0f, py = 20.0f;
-        float dt = 0.033f;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            int sIdx = i & 255;
-            particleStep_Float(px, py, data.testVecX[sIdx], data.testVecY[sIdx], dt);
-            sink += px + py;
-            asm volatile("" : "+r"(sink));
+    float px8[8] = {1,2,3,4,5,6,7,8}, py8[8] = {1,2,3,4,5,6,7,8}, vx8[8], vy8[8];
+    _results[4] = runBenchmark<float>("Octa FPU (8x)", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        for (int k = 0; k < 8; ++k) {
+            int s = (i + k) & 255;
+            vx8[k] = data.testVecX[s];
+            vy8[k] = data.testVecY[s];
         }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[1] = { "Scalar Float", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 3. Dual FPU (2x)
-    {
-        volatile float sink = 0.0f;
-        float px[2] = {10.0f, 15.0f}, py[2] = {20.0f, 25.0f};
-        float vx[2], vy[2];
-        float dt = 0.033f;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; i += 2) {
-            int s1 = i & 255, s2 = (i + 1) & 255;
-            vx[0] = data.testVecX[s1]; vx[1] = data.testVecX[s2];
-            vy[0] = data.testVecY[s1]; vy[1] = data.testVecY[s2];
-            particleStep_DualFPU(px, py, vx, vy, dt);
-            sink += px[0] + px[1];
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[2] = { "Dual FPU (2x)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 4. Quad FPU (4x)
-    {
-        volatile float sink = 0.0f;
-        float px[4] = {10.0f, 15.0f, 20.0f, 25.0f}, py[4] = {20.0f, 25.0f, 30.0f, 35.0f};
-        float vx[4], vy[4];
-        float dt = 0.033f;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; i += 4) {
-            for (int k = 0; k < 4; ++k) {
-                int s = (i + k) & 255;
-                vx[k] = data.testVecX[s];
-                vy[k] = data.testVecY[s];
-            }
-            particleStep_QuadFPU(px, py, vx, vy, dt);
-            sink += px[0] + px[3];
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[3] = { "Quad FPU (4x)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 5. Octa FPU (8x)
-    {
-        volatile float sink = 0.0f;
-        float px[8] = {1,2,3,4,5,6,7,8}, py[8] = {1,2,3,4,5,6,7,8};
-        float vx[8], vy[8];
-        float dt = 0.033f;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; i += 8) {
-            for (int k = 0; k < 8; ++k) {
-                int s = (i + k) & 255;
-                vx[k] = data.testVecX[s];
-                vy[k] = data.testVecY[s];
-            }
-            particleStep_OctaFPU(px, py, vx, vy, dt);
-            sink += px[0] + px[7];
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[4] = { "Octa FPU (8x)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
+        particleStep_OctaFPU(px8, py8, vx8, vy8, dt);
+        return px8[0] + px8[7];
+    }, 8);
 }

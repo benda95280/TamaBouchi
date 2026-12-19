@@ -26,20 +26,35 @@ public:
      * @param offsetY Y offset for noise sampling
      */
     void precompute(FastNoiseLite& noise, float scale = 1.0f, float offsetX = 0.0f, float offsetY = 0.0f) {
-        for(uint16_t y = 0; y < H; ++y) {
-            for(uint16_t x = 0; x < W; ++x) {
+        const float invW = 1.0f / static_cast<float>(W);
+        const float invH = 1.0f / static_cast<float>(H);
+        const float wrapOffsetX = -static_cast<float>(W) * scale + offsetX;
+        const float wrapOffsetY = -static_cast<float>(H) * scale + offsetY;
+
+        for (uint16_t y = 0; y < H; ++y) {
+            const float fy = static_cast<float>(y);
+            const float ny = fy * scale + offsetY;
+            const float nyWrap = fy * scale + wrapOffsetY;
+            const float blendY = fy * invH;
+            const float invBlendY = 1.0f - blendY;
+
+            for (uint16_t x = 0; x < W; ++x) {
+                const float fx = static_cast<float>(x);
+                const float nx = fx * scale + offsetX;
+                const float nxWrap = fx * scale + wrapOffsetX;
+
                 // Sample the 4 corners to blend a seamless torus
-                float v1 = noise.GetNoise(x * scale + offsetX, y * scale + offsetY);
-                float v2 = noise.GetNoise((x - W) * scale + offsetX, y * scale + offsetY);
-                float v3 = noise.GetNoise(x * scale + offsetX, (y - H) * scale + offsetY);
-                float v4 = noise.GetNoise((x - W) * scale + offsetX, (y - H) * scale + offsetY);
+                float v1 = noise.GetNoise(nx, ny);
+                float v2 = noise.GetNoise(nxWrap, ny);
+                float v3 = noise.GetNoise(nx, nyWrap);
+                float v4 = noise.GetNoise(nxWrap, nyWrap);
 
-                float blendX = (float)x / W;
-                float blendY = (float)y / H;
+                const float blendX = fx * invW;
+                const float invBlendX = 1.0f - blendX;
 
-                float valTop = v1 * (1 - blendX) + v2 * blendX;
-                float valBot = v3 * (1 - blendX) + v4 * blendX;
-                float val = valTop * (1 - blendY) + valBot * blendY;
+                float valTop = v1 * invBlendX + v2 * blendX;
+                float valBot = v3 * invBlendX + v4 * blendX;
+                float val = valTop * invBlendY + valBot * blendY;
 
                 map[y][x] = static_cast<uint8_t>((val + 1.0f) * 127.5f);
             }
@@ -48,16 +63,16 @@ public:
 
     /**
      * @brief Gets a cached noise value with wrapping support.
-     * Uses bitmask for power-of-two dimensions and Lemire FastRange for arbitrary dimensions.
+     * Uses bitmask for power-of-two dimensions and signed modulo for arbitrary dimensions.
      */
     [[nodiscard]] inline uint8_t get(int x, int y) const {
         if constexpr ((W & (W - 1)) == 0 && (H & (H - 1)) == 0) {
             return map[y & (H - 1)][x & (W - 1)];
         } else {
-            uint32_t ux = static_cast<uint32_t>(x);
-            uint32_t uy = static_cast<uint32_t>(y);
-            uint32_t mx = static_cast<uint32_t>((static_cast<uint64_t>(ux) * W) >> 32);
-            uint32_t my = static_cast<uint32_t>((static_cast<uint64_t>(uy) * H) >> 32);
+            int mx = x % static_cast<int>(W);
+            if (mx < 0) mx += W;
+            int my = y % static_cast<int>(H);
+            if (my < 0) my += H;
             return map[my][mx];
         }
     }

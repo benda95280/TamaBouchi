@@ -1,8 +1,9 @@
 #ifndef CLOUD_RENDERER_H
 #define CLOUD_RENDERER_H
 
-#include <vector>
-#include <functional>
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include "Helper/FastRNG.h"
 
 class Renderer;
@@ -16,13 +17,16 @@ public:
         float radius;
     };
 
+    static constexpr size_t MAX_CIRCLES_PER_CLOUD = 8;
+
     struct Cloud {
         float x;
         float y;
         float speed;
-        std::vector<CloudCircle> circles;
+        std::array<CloudCircle, MAX_CIRCLES_PER_CLOUD> circles{};
+        uint8_t circleCount = 0;
         bool active;
-        float minRelativeX, maxRelativeX, minRelativeY, maxRelativeY;
+        float minRelativeX, maxRelativeX;
     };
 
     CloudRenderer();
@@ -49,8 +53,6 @@ public:
                 unsigned long cloudUpdateIntervalMs, unsigned long& lastCloudUpdateTime);
 
     void draw(Cloud* clouds, int maxClouds, int screenTopOffset, int screenHeight,
-              float cloudVerticalOffset = 0.0f, bool checkOverlap = false,
-              std::function<bool(int, int)> overlapCallback = nullptr,
               float interiorDarkness = 0.0f);
 
 private:

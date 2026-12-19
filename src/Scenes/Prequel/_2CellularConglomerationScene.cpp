@@ -1,4 +1,5 @@
 #include "_2CellularConglomerationScene.h"
+#include "FastNoiseLite.h"
 #include "../../GlobalMappings.h"
 #include "SceneManager.h"
 #include "InputManager.h"
@@ -19,13 +20,6 @@
 
 _2CellularConglomerationScene::_2CellularConglomerationScene()
 {
-    _noise.SetNoiseType(FastNoiseLite::NoiseType_Cellular);
-    _noise.SetFrequency(0.05f);
-    _noise.SetCellularReturnType(FastNoiseLite::CellularReturnType_Distance2Div);
-    _noise.SetSeed(random(0, 10000));
-    _hazardNoise.SetNoiseType(FastNoiseLite::NoiseType_Perlin);
-    _hazardNoise.SetFrequency(0.08f);
-    _hazardNoise.SetSeed(random(10000, 20000));
     debugPrint(DebugFeature::SCENES, "_2CellularConglomerationScene constructor");
 }
 
@@ -47,23 +41,30 @@ void _2CellularConglomerationScene::onSceneEnter()
     _noiseOffsetY = random(0, 1000) / 10.0f;
     updateNoiseMaps(); // Pre-calculate initial noise
     setupBondingPhase();
-    if (getDialogBox())
-    {
-        getDialogBox()->show();
-        getDialogBox()->addText(loc(StringKey::PREQUEL_STAGE2_INST_BOND1)).addText("\n")
-                    .addText(loc(StringKey::PREQUEL_STAGE2_INST_BOND2)).addText("\n")
-                    .addText(loc(StringKey::PREQUEL_STAGE2_INST_BOND3)).addText("\n")
-                    .addText(loc(StringKey::PREQUEL_STAGE2_INST_BOND4));
-    }
-    else
-    {
-        _instructionsShown = true;
-    }
+    showInstructionLines({
+        StringKey::PREQUEL_STAGE2_INST_BOND1,
+        StringKey::PREQUEL_STAGE2_INST_BOND2,
+        StringKey::PREQUEL_STAGE2_INST_BOND3,
+        StringKey::PREQUEL_STAGE2_INST_BOND4
+    });
 }
 
 void _2CellularConglomerationScene::updateNoiseMaps() {
-    _noiseCache.precompute(_noise, 4.0f);
-    _hazardCache.precompute(_hazardNoise, 3.0f);
+    {
+        FastNoiseLite cellNoise;
+        cellNoise.SetNoiseType(FastNoiseLite::NoiseType_Cellular);
+        cellNoise.SetFrequency(0.05f);
+        cellNoise.SetCellularReturnType(FastNoiseLite::CellularReturnType_Distance2Div);
+        cellNoise.SetSeed(random(0, 10000));
+        _noiseCache.precompute(cellNoise, 4.0f);
+    }
+    {
+        FastNoiseLite hazardNoise;
+        hazardNoise.SetNoiseType(FastNoiseLite::NoiseType_Perlin);
+        hazardNoise.SetFrequency(0.08f);
+        hazardNoise.SetSeed(random(10000, 20000));
+        _hazardCache.precompute(hazardNoise, 3.0f);
+    }
 }
 
 void _2CellularConglomerationScene::onSceneExit()
@@ -81,8 +82,6 @@ void _2CellularConglomerationScene::setupBondingPhase()
     _clusterLeadCount = 0;
     _activeClusterId = -1;
     _nextClusterId = 0;
-    _potentialClusters.clear();
-    _potentialClusters.reserve(MAX_POTENTIAL_CLUSTERS);
     _bondingDifficultyLevel = 0;
     _enableHazards = false;
     _enableCellDrift = false;
@@ -118,12 +117,14 @@ void _2CellularConglomerationScene::setupSpecializationPhase()
     _specTypeCCount = 0;
     _enableHazards = false;
     _enableCellDrift = false;
-    _activeClusterIndices.clear();
+    _activeClusterCount = 0;
     for (int i = 0; i < MAX_PROTO_CELLS; ++i)
     {
         if (_cellPool[i].active && _cellPool[i].clusterId == _activeClusterId)
         {
-            _activeClusterIndices.push_back(i);
+            if (_activeClusterCount < MAX_PROTO_CELLS) {
+                _activeClusterIndices[_activeClusterCount++] = i;
+            }
             _cellPool[i].isSelectedForSpecialization = false;
         }
         else
@@ -131,7 +132,7 @@ void _2CellularConglomerationScene::setupSpecializationPhase()
             _cellPool[i].active = false;
         }
     }
-    if (!_activeClusterIndices.empty())
+    if (_activeClusterCount > 0)
     {
         _cellPool[_activeClusterIndices[0]].isSelectedForSpecialization = true;
     }
@@ -231,8 +232,9 @@ void _2CellularConglomerationScene::updateProtoCells(unsigned long deltaTime)
                 bool currentlyInHazard = false;
                 if ((_currentPhase == Stage2Phase::BONDING_IDLE || _currentPhase == Stage2Phase::BONDING_TIMING_ACTIVE) && _cellPool[i].clusterId == -1 && _enableHazards)
                 {
-                    float hazardNoiseVal = _hazardNoise.GetNoise(_cellPool[i].x, _cellPool[i].y);
-                    currentlyInHazard = (hazardNoiseVal > _currentHazardThreshold);
+                    uint8_t thresholdByte = static_cast<uint8_t>((_currentHazardThreshold + 1.0f) * 127.5f);
+                    uint8_t hazardVal = _hazardCache.get(static_cast<int>(_cellPool[i].x) / 3, static_cast<int>(_cellPool[i].y) / 3);
+                    currentlyInHazard = (hazardVal > thresholdByte);
                     if (currentlyInHazard && !_cellPool[i].isInHazard)
                     {
                         _cellPool[i].isInHazard = true;
@@ -258,11 +260,6 @@ void _2CellularConglomerationScene::updateProtoCells(unsigned long deltaTime)
                 {
                     _cellPool[i].isInHazard = false;
                 }
-                if (_enableCellDrift || _cellPool[i].isInHazard || fabsf(_cellPool[i].vx) > 0.001f || fabsf(_cellPool[i].vy) > 0.001f)
-                {
-                    _cellPool[i].x += _cellPool[i].vx * dt_factor;
-                    _cellPool[i].y += _cellPool[i].vy * dt_factor;
-                }
                 if (fabsf(_cellPool[i].vx) > 0.001f || fabsf(_cellPool[i].vy) > 0.001f)
                 {
                     // FIX: Replace slow powf with fast linear Taylor approximation
@@ -275,7 +272,7 @@ void _2CellularConglomerationScene::updateProtoCells(unsigned long deltaTime)
                 if (fabsf(_cellPool[i].vy) < 0.005f)
                     _cellPool[i].vy = 0.0f;
                 
-                PhysicsUtils::applyVelocityAndBounce(_cellPool[i].x, _cellPool[i].y, _cellPool[i].vx, _cellPool[i].vy, {2, 2, (float)r.getWidth() - 5, (float)r.getHeight() - 5});
+                PhysicsUtils::applyVelocityAndBounce(_cellPool[i].x, _cellPool[i].y, _cellPool[i].vx, _cellPool[i].vy, {2, 2, (float)r.getWidth() - 5, (float)r.getHeight() - 5}, 0.7f, dt_factor);
             }
         }
     }
@@ -422,23 +419,16 @@ void _2CellularConglomerationScene::updateDifficultyAndCheckPhase()
     {
         _bondedCellCountInLead = 0;
         int maxCount = 0;
-        if (_nextClusterId > 0)
+        for (int i = 0; i < MAX_PROTO_CELLS; ++i)
         {
-            std::vector<int> clusterCounts(_nextClusterId, 0);
-            for (int i = 0; i < MAX_PROTO_CELLS; ++i)
+            int cid = _cellPool[i].clusterId;
+            if (!_cellPool[i].active || cid == -1) continue;
+            int count = 1;
+            for (int j = i + 1; j < MAX_PROTO_CELLS; ++j)
             {
-                if (_cellPool[i].active && _cellPool[i].clusterId != -1)
-                {
-                    if (_cellPool[i].clusterId >= 0 && _cellPool[i].clusterId < _nextClusterId)
-                    {
-                        clusterCounts[_cellPool[i].clusterId]++;
-                        if (clusterCounts[_cellPool[i].clusterId] > maxCount)
-                        {
-                            maxCount = clusterCounts[_cellPool[i].clusterId];
-                        }
-                    }
-                }
+                if (_cellPool[j].active && _cellPool[j].clusterId == cid) count++;
             }
+            if (count > maxCount) maxCount = count;
         }
         _bondedCellCountInLead = maxCount > 1 ? maxCount : 0;
     }
@@ -458,7 +448,7 @@ void _2CellularConglomerationScene::updateDifficultyAndCheckPhase()
             {
                 // SIGNIFICANTLY INCREASED CELL DRIFT SPEED (was 0.03f + 0.07f)
                 _currentMaxDriftSpeed = 0.5f + 1.5f * ((float)_bondingDifficultyLevel / 4.0f);
-                debugPrintf(DebugFeature::SCENES, " -> Cell drift ENABLED (Max Speed: %.2f)\r\n", _currentMaxDriftSpeed);
+                debugPrintf(DebugFeature::SCENES, " -> Cell drift ENABLED (Max Speed: %.2f)\r\n", static_cast<double>(_currentMaxDriftSpeed));
                 for (int i = 0; i < MAX_PROTO_CELLS; ++i)
                 {
                     if (_cellPool[i].active && _cellPool[i].clusterId == -1)
@@ -494,7 +484,7 @@ void _2CellularConglomerationScene::updateDifficultyAndCheckPhase()
             {
                 _currentHazardThreshold = HAZARD_BASE_THRESHOLD - (0.1f * (_bondingDifficultyLevel - 1));
                 _currentHazardThreshold = std::max(0.35f, _currentHazardThreshold);
-                debugPrintf(DebugFeature::SCENES, " -> Hazards ENABLED (Threshold: %.2f)\r\n", _currentHazardThreshold);
+                debugPrintf(DebugFeature::SCENES, " -> Hazards ENABLED (Threshold: %.2f)\r\n", static_cast<double>(_currentHazardThreshold));
             }
             else
             {
@@ -555,23 +545,6 @@ void _2CellularConglomerationScene::onSceneUpdate(unsigned long deltaTime)
             completeStage();
         }
     }
-}
-
-float _2CellularConglomerationScene::calculateOverallProgress() {
-    float bondingProg = 0.0f; // Initialize
-    if (_clusterSizeGoal > 0) { // Prevent division by zero
-        bondingProg = static_cast<float>(_bondedCellCountInLead) / static_cast<float>(_clusterSizeGoal);
-    }
-    bondingProg = std::min(1.0f, bondingProg); // Now bondingProgress is definitely a float
-
-    float specProg = 0.0f;
-    int totalSpecGoal = _specGoalA + _specGoalB + _specGoalC;
-    if (totalSpecGoal > 0) {
-        specProg = static_cast<float>(_specTypeACount + _specTypeBCount + _specTypeCCount) / static_cast<float>(totalSpecGoal);
-    }
-    specProg = std::min(1.0f, specProg); // specProg is also float
-
-    return (bondingProg * 0.6f) + (specProg * 0.4f);
 }
 
 void _2CellularConglomerationScene::onSceneDraw(Renderer &renderer)
@@ -640,11 +613,6 @@ void _2CellularConglomerationScene::drawHazards(Renderer &renderer)
             if (hazardVal > thresholdByte)
             {
                 FastDraw::drawBox2x2(rOffsetX + x, rOffsetY + y, DrawMode::Solid);
-                if (hazardVal > thresholdByte + 12) // approx 0.1 in float
-                {
-                    FastDraw::drawPixel(rOffsetX + x + 1, rOffsetY + y, DrawMode::Solid);
-                    FastDraw::drawPixel(rOffsetX + x, rOffsetY + y + 1, DrawMode::Solid);
-                }
             }
         }
     }
@@ -728,13 +696,13 @@ void _2CellularConglomerationScene::drawSpecializationPhase(Renderer &renderer)
     int rOffsetY = renderer.getYOffset();
     if (getEffectsManager())
         getEffectsManager()->applyEffectOffset(rOffsetX, rOffsetY);
-    int screenCenterX = renderer.getXOffset() + r_ref.getWidth() / 2;
-    int screenCenterY = renderer.getYOffset() + r_ref.getHeight() / 2;
+    int screenCenterX = r_ref.getWidth() / 2;
+    int screenCenterY = r_ref.getHeight() / 2;
     int clusterRadius = 15;
-    for (size_t i = 0; i < _activeClusterIndices.size(); ++i)
+    for (uint8_t i = 0; i < _activeClusterCount; ++i)
     {
         int cellPoolIndex = _activeClusterIndices[i];
-        float angle = (TWO_PI_F / _activeClusterIndices.size()) * i;
+        float angle = (TWO_PI_F / _activeClusterCount) * i;
         int cellX = rOffsetX + screenCenterX + static_cast<int>(roundf(TrigUtils::fastCos(angle) * clusterRadius));
         int cellY = rOffsetY + screenCenterY + static_cast<int>(roundf(TrigUtils::fastSin(angle) * clusterRadius));
         switch (_cellPool[cellPoolIndex].specialization)
@@ -830,10 +798,10 @@ void _2CellularConglomerationScene::onButton2Click()
     }
     else if (_currentPhase == Stage2Phase::SPECIALIZATION)
     {
-        if (!_activeClusterIndices.empty())
+        if (_activeClusterCount > 0)
         {
             _cellPool[_activeClusterIndices[_selectedCellIndexInCluster]].isSelectedForSpecialization = false;
-            _selectedCellIndexInCluster = (_selectedCellIndexInCluster + 1) % _activeClusterIndices.size();
+            _selectedCellIndexInCluster = (_selectedCellIndexInCluster + 1) % _activeClusterCount;
             _cellPool[_activeClusterIndices[_selectedCellIndexInCluster]].isSelectedForSpecialization = true;
             debugPrintf(DebugFeature::SCENES, "Stage2: Cell %d selected in cluster.\r\n", _activeClusterIndices[_selectedCellIndexInCluster]);
         }
@@ -958,7 +926,7 @@ void _2CellularConglomerationScene::onButton3Click()
     }
     else
     {
-        if (!_activeClusterIndices.empty() && _selectedCellIndexInCluster < _activeClusterIndices.size())
+        if (_activeClusterCount > 0 && _selectedCellIndexInCluster < _activeClusterCount)
         {
             int targetCellPoolIndex = _activeClusterIndices[_selectedCellIndexInCluster];
             if (_cellPool[targetCellPoolIndex].specialization == CellSpecialization::NONE)
@@ -1024,17 +992,10 @@ void _2CellularConglomerationScene::triggerAbsorbEffect(float x, float y, int si
     }
 }
 
-void _2CellularConglomerationScene::onStageComplete() {
-    // Stage-specific completion logic can be added here if needed
-    debugPrint(DebugFeature::SCENES, "Prequel Stage 2 onStageComplete called.");
-}
-
 void _2CellularConglomerationScene::registerSceneInputs()
 {
-    registerInput(EDGE_Button::LEFT, EDGE_Event::CLICK, [this]() { this->onButton1Click(); }, DLG_KEY_UP);
-    registerInput(EDGE_Button::UP, EDGE_Event::CLICK, [this]() { this->onButton1Click(); }, DLG_KEY_UP);
-    registerInput(EDGE_Button::RIGHT, EDGE_Event::CLICK, [this]() { this->onButton2Click(); }, DLG_KEY_DOWN);
-    registerInput(EDGE_Button::DOWN, EDGE_Event::CLICK, [this]() { this->onButton2Click(); }, DLG_KEY_DOWN);
+    registerDualInput(EDGE_Button::LEFT, EDGE_Button::UP, EDGE_Event::CLICK, [this]() { this->onButton1Click(); }, DLG_KEY_UP);
+    registerDualInput(EDGE_Button::RIGHT, EDGE_Button::DOWN, EDGE_Event::CLICK, [this]() { this->onButton2Click(); }, DLG_KEY_DOWN);
     registerInput(EDGE_Button::OK, EDGE_Event::CLICK, [this]() { this->onButton3Click(); });
-    registerInput(EDGE_Button::OK, EDGE_Event::LONG_PRESS,[]() {}, DLG_KEY_CANCEL);
+    registerCancelLongPress();
 }

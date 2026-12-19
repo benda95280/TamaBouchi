@@ -1,5 +1,6 @@
 #include "AuroraWeatherEffect.h"
 #include "Helper/TrigUtils.h"
+#include "Helper/FastDraw.h"
 #include <U8g2lib.h>
 #include <algorithm>
 #include <cmath>
@@ -14,7 +15,6 @@ AuroraWeatherEffect::AuroraWeatherEffect(GameContext& context)
 
 void AuroraWeatherEffect::init(unsigned long currentTime) {
     if (!_context.renderer) return;
-    int screenW = _context.renderer->getWidth();
     int screenH = _context.renderer->getHeight();
 
     for(int i = 0; i < MAX_CURTAINS; ++i) {
@@ -53,28 +53,31 @@ void AuroraWeatherEffect::drawBackground() {
     U8G2* u8g2 = _context.display;
     Renderer& renderer = *_context.renderer;
 
-    uint8_t originalColor = u8g2->getDrawColor();
-    u8g2->setDrawColor(2); // Use XOR for transparency
+    FastDraw::init(u8g2);
+    const int screenW = renderer.getWidth();
+    const int offsetX = renderer.getXOffset();
+    const int offsetY = renderer.getYOffset();
+    const float invScreenW = (screenW > 0) ? (1.0f / static_cast<float>(screenW)) : 0.0f;
 
-    int screenW = renderer.getWidth();
-
-    for(int i = 0; i < MAX_CURTAINS; ++i) {
+    for (int i = 0; i < MAX_CURTAINS; ++i) {
         const auto& curtain = _curtains[i];
-        for (float x = 0; x < screenW; x += 1.0f) {
-            // Dither based on X position and global alpha
-            if (_context.rng.next(100) > (x / screenW * 70 + 30) * _globalAlpha) continue;
-
-            float y_offset = TrigUtils::fastSin(x * curtain.frequency + curtain.timeOffset) * curtain.amplitude;
-            float y_pos = curtain.baseY + y_offset;
-
-            for(int t = 0; t < curtain.thickness; ++t) {
-                int drawX = renderer.getXOffset() + static_cast<int>(roundf(x));
-                int drawY = renderer.getYOffset() + static_cast<int>(roundf(y_pos + t - curtain.thickness / 2.0f));
-                u8g2->drawPixel(drawX, drawY);
+        const float halfThick = curtain.thickness * 0.5f;
+        float phase = curtain.timeOffset;
+        const int animSeed = static_cast<int>(curtain.timeOffset * 16.0f) + i * 31;
+        for (int x = 0; x < screenW; ++x) {
+            // Spatial hash dither based on X position and global alpha (avoids RNG + roundf per column)
+            float thresh01 = (static_cast<float>(x) * invScreenW * 0.70f + 0.30f) * _globalAlpha;
+            if (FastDraw::spatialDither01(x + animSeed, static_cast<int>(curtain.baseY)) > thresh01) {
+                phase += curtain.frequency;
+                continue;
             }
+
+            float y_pos = curtain.baseY + TrigUtils::fastSin(phase) * curtain.amplitude;
+            int startY = static_cast<int>(y_pos - halfThick);
+            FastDraw::drawVLine(offsetX + x, offsetY + startY, curtain.thickness, DrawMode::XOR);
+            phase += curtain.frequency;
         }
     }
-    u8g2->setDrawColor(originalColor);
 }
 
 void AuroraWeatherEffect::drawForeground() {}

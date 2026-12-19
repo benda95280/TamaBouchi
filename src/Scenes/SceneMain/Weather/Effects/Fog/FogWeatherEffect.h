@@ -3,8 +3,8 @@
 
 #include "Scenes/SceneMain/Weather/Effects/WeatherEffectBase.h"
 #include "Scenes/SceneMain/Weather/Helpers/FadeController.h"
-#include "FastNoiseLite.h"
 #include "Helper/NoiseCache.h"
+#include "GlobalMappings.h"
 
 class FogWeatherEffect : public WeatherEffectBase {
 public:
@@ -20,19 +20,15 @@ public:
     void startFadeOut(unsigned long duration) override;
 
 private:
-    FastNoiseLite _fogNoise;
-    FastNoiseLite _edgeNoise; // For creating a soft top edge
-
     // Optimization: Noise maps
-    #include "GlobalMappings.h"
     static constexpr int NOISE_MAP_W = SCREEN_WIDTH / 2;
     static constexpr int NOISE_MAP_H = SCREEN_HEIGHT / 2;
     NoiseCache<NOISE_MAP_W, NOISE_MAP_H> _fogCache;
     NoiseCache<NOISE_MAP_W, 1> _edgeCache;
 
-    float _noiseOffsets[3]; // For 3 layers of fog
+    float _noiseOffsets[2]; // For 2 active layers of fog
     float _edgeNoiseOffset = 0.0f;
-    float _scrollSpeeds[3];
+    float _scrollSpeeds[2];
     float _densityThreshold;
     
     // Fade state

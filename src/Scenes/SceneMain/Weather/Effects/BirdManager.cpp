@@ -4,6 +4,7 @@
 #include <cmath>
 #include <iterator>
 #include "Helper/AssetDrawer.h"
+#include "Helper/DrawColorGuard.h"
 #include "Helper/GeneratedAssets.h"
 
 // Define the update interval constant
@@ -212,9 +213,7 @@ void BirdManager::draw()
     if (!u8g2)
         return;
 
-    uint8_t originalDrawColor = u8g2->getDrawColor();
-
-    u8g2->setDrawColor(0); // Birds should be black silhouettes
+    DrawColorGuard colorGuard(u8g2, 0); // Birds should be black silhouettes
 
     // Use the generated asset directly
 
@@ -231,53 +230,11 @@ void BirdManager::draw()
             }
         }
     });
-
-    u8g2->setDrawColor(originalDrawColor);
 }
 
 void BirdManager::drawScaledBird(const Bird& bird, float scale) {
-    if (!_renderer) return;
-    U8G2* u8g2 = static_cast<U8G2*>(_renderer->getNativeDisplay());
-    if (!u8g2 || !_isActive) return;
-
-    int scaledW = static_cast<int>(roundf(Asset_Weather_Birds.width * scale));
-    int scaledH = static_cast<int>(roundf(Asset_Weather_Birds.height * scale));
-    if (scaledW <= 0 || scaledH <= 0) return;
-
-    int drawX = _renderer->getXOffset() + static_cast<int>(roundf(bird.x)) - (scaledW - Asset_Weather_Birds.width) / 2;
-    int drawY = _renderer->getYOffset() + static_cast<int>(roundf(bird.currentY)) - (scaledH - Asset_Weather_Birds.height) / 2;
-
-    uint8_t* rleDecodeBuf = nullptr;
-    if (Asset_Weather_Birds.bpp == RLE_2BPP) {
-        int totalPixels = Asset_Weather_Birds.width * Asset_Weather_Birds.height;
-        if (totalPixels <= (int)sizeof(AssetDrawer::sharedDecodeBuf)) {
-            rleDecodeBuf = AssetDrawer::sharedDecodeBuf;
-            AssetDrawer::decodeRleFrame(Asset_Weather_Birds, std::span<uint8_t>(rleDecodeBuf, totalPixels), bird.currentFrame);
-        }
-    }
-
-    float invScale = 1.0f / scale;
-
-    for (int destY = 0; destY < scaledH; ++destY) {
-        int srcY = static_cast<int>(destY * invScale);
-        if (srcY >= Asset_Weather_Birds.height) continue;
-
-        for (int destX = 0; destX < scaledW; ++destX) {
-            int srcX = static_cast<int>(destX * invScale);
-            if (srcX >= Asset_Weather_Birds.width) continue;
-
-            int pixelState;
-            if (rleDecodeBuf) {
-                uint8_t val = rleDecodeBuf[srcY * Asset_Weather_Birds.width + srcX];
-                pixelState = (val == 0xFF) ? -1 : val;
-            } else {
-                pixelState = AssetDrawer::getPixelState(Asset_Weather_Birds, srcX, srcY);
-            }
-
-            if (pixelState != -1) {
-                u8g2->setDrawColor(pixelState);
-                u8g2->drawPixel(drawX + destX, drawY + destY);
-            }
-        }
-    }
+    if (!_renderer || !_isActive) return;
+    int centerX = static_cast<int>(roundf(bird.x)) + Asset_Weather_Birds.width / 2;
+    int centerY = static_cast<int>(roundf(bird.currentY)) + Asset_Weather_Birds.height / 2;
+    AssetDrawer::drawTransformed(*_renderer, centerX, centerY, Asset_Weather_Birds, bird.currentFrame, scale);
 }

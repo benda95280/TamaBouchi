@@ -3,13 +3,11 @@
 
 #include "Scenes/SceneMain/Weather/Effects/WeatherEffectBase.h"
 #include "Scenes/SceneMain/Weather/Effects/CloudRenderer.h"
-#include <memory>
 // GameContext is included via WeatherEffectBase.h
 
 class CloudyWeatherEffect : public WeatherEffectBase {
 public:
-    // Constructor now takes GameContext
-    CloudyWeatherEffect(GameContext& context);
+    CloudyWeatherEffect(GameContext& context, CloudRenderer& sharedCloudRenderer);
     ~CloudyWeatherEffect() override = default;
 
     void init(unsigned long currentTime) override;
@@ -23,7 +21,7 @@ private:
     CloudRenderer::Cloud _clouds[MAX_CLOUDS];
     unsigned long _lastCloudUpdateTime = 0;
     
-    std::unique_ptr<CloudRenderer> _cloudRenderer;
+    CloudRenderer& _cloudRenderer;
 };
 
 #endif // CLOUDY_WEATHER_EFFECT_H

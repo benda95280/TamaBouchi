@@ -57,76 +57,24 @@ void BenchPage5_CoordCache::run(const BenchmarkTestData& data) {
         for (int x = 0; x < 64; ++x) dummyMap[y][x] = static_cast<uint8_t>(x ^ y);
     }
 
-    // 1. NoiseCache Signed Modulo (BASELINE)
-    {
-        volatile uint8_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += noiseCache_SignedMod(i - 500, (i >> 1) - 250, dummyMap);
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[0] = { "Cache (Mod %)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, 1.0f };
-    }
+    constexpr float kDiv = static_cast<float>(BenchmarkTestData::BENCH_ITERATIONS);
+    _results[0] = runBenchmark<uint8_t>("Cache (Mod %)", BenchmarkTestData::BENCH_ITERATIONS, kDiv, 0.0f, [&](int i) {
+        return noiseCache_SignedMod(i - 500, (i >> 1) - 250, dummyMap);
+    });
+    _results[1] = runBenchmark<uint8_t>("Cache (Lemire)", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        return noiseCache_Lemire(i - 500, (i >> 1) - 250, dummyMap);
+    });
+    _results[2] = runBenchmark<uint8_t>("Cache (Bit &)", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        return noiseCache_Bitmask(i - 500, (i >> 1) - 250, dummyMap);
+    });
 
-    // 2. NoiseCache Lemire
-    {
-        volatile uint8_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += noiseCache_Lemire(i - 500, (i >> 1) - 250, dummyMap);
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[1] = { "Cache (Lemire)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 3. NoiseCache Bitmask
-    {
-        volatile uint8_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += noiseCache_Bitmask(i - 500, (i >> 1) - 250, dummyMap);
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[2] = { "Cache (Bit &)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 4. RLE Walk: Div/Mod (BASELINE)
     uint8_t testRuns[32];
     for (int i = 0; i < 32; ++i) testRuns[i] = (i % 5) + 1;
-
-    {
-        volatile uint32_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS / 10; ++i) {
-            sink += rleWalk_DivMod(testRuns, 32, 32);
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[3] = { "RLE Walk (/% )", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (BenchmarkTestData::BENCH_ITERATIONS / 10), 1.0f };
-    }
-
-    // 5. RLE Walk: Incremental
-    {
-        volatile uint32_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS / 10; ++i) {
-            sink += rleWalk_Incremental(testRuns, 32, 32);
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[4] = { "RLE Walk (+-=)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (BenchmarkTestData::BENCH_ITERATIONS / 10), _results[3].avgCycles / (static_cast<float>(diff) / (BenchmarkTestData::BENCH_ITERATIONS / 10)) };
-    }
+    constexpr int kRleIters = BenchmarkTestData::BENCH_ITERATIONS / 10;
+    _results[3] = runBenchmark<uint32_t>("RLE Walk (/% )", kRleIters, static_cast<float>(kRleIters), 0.0f, [&](int) {
+        return rleWalk_DivMod(testRuns, 32, 32);
+    });
+    _results[4] = runBenchmark<uint32_t>("RLE Walk (+-=)", kRleIters, static_cast<float>(kRleIters), _results[3].avgCycles, [&](int) {
+        return rleWalk_Incremental(testRuns, 32, 32);
+    });
 }

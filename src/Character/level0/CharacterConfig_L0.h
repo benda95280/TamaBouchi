@@ -3,15 +3,14 @@
 #define CHARACTER_CONFIG_L0_H
 
 #include "GameStats.h" 
-#include <vector>
-#include <pgmspace.h>
+#include <array>
 
 // --- Level 0 Configuration ---
 
 namespace CharacterConfigL0 {
 
     // Define which sickness types are possible/available at Level 0
-    const std::vector<Sickness> availableSicknesses = {
+    inline constexpr std::array<Sickness, 3> availableSicknesses = {
         Sickness::COLD,
         // Sickness::DIARRHEA, // Egg cannot have diarrhea
         Sickness::HEADACHE,
@@ -19,8 +18,8 @@ namespace CharacterConfigL0 {
     };
 
     // Define needs applicable at Level 0
-    const bool canBeHungry = false; // Egg doesn't get hungry in the conventional sense
-    const bool canPoop = false;     // Egg doesn't poop
+    inline constexpr bool canBeHungry = false; // Egg doesn't get hungry in the conventional sense
+    inline constexpr bool canPoop = false;     // Egg doesn't poop
 
     // isSicknessAvailable helper function will be moved to CharacterManager
     // inline bool isSicknessAvailable(Sickness sicknessToCheck) { /* ... */ } // REMOVED

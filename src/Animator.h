@@ -4,16 +4,16 @@
 #include <Arduino.h>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include "Renderer.h"
 #include <cmath>
-#include <vector>
 #include "Helper/PathGenerator.h" 
 #include "Helper/GraphicAssetTypes.h" 
 
 
-// Pivot Point Definitions...
-#define PIVOT_CENTER -9999.0f
-#define PIVOT_TOP_LEFT 0.0f
+// Pivot Point Definitions
+inline constexpr float PIVOT_CENTER = -9999.0f;
+inline constexpr float PIVOT_TOP_LEFT = 0.0f;
 
 
 class Animator {
@@ -104,7 +104,7 @@ public:
 
     ~Animator() = default;
 
-    void setGeneratedPath(std::vector<PathPoint>&& pathPoints);
+    void setGeneratedPath(const FixedPath& pathPoints);
 
     bool update(unsigned long currentTime = 0);
     void draw();
@@ -139,7 +139,7 @@ private:
     float _endScale = 1.0f;
     float _currentScale = 1.0f;
 
-    std::vector<PathPoint> _pathPointsVector; 
+    FixedPath _pathPoints{}; 
     int _currentPathSegment = 0;
     unsigned long _segmentDurationMillis = 0;
     bool _smoothPath = false;
@@ -155,16 +155,19 @@ private:
 
     bool _isAnimating = false;
 
-    // Keyframe State Variables
+    // Keyframe State Variables (lazily allocated only when startKeyframeSequence() is called)
     static constexpr size_t MAX_KEYFRAMES = 10;
-    Keyframe _keyframes[MAX_KEYFRAMES];
+    std::unique_ptr<Keyframe[]> _keyframes;
     size_t _keyframeCount = 0;
     size_t _currentKeyframeIndex = 0;
     unsigned long _segmentStartTimeMs = 0;
 
     void drawTransformedBitmap();
     float catmullRom(float t, float p0, float p1, float p2, float p3);
-    void calculateSegmentDuration(); 
+    void calculateSegmentDuration();
+    void startReversePhase(unsigned long currentTime);
+    bool tryStartReverse(unsigned long currentTime);
+    bool advanceSpritesheetFrame(unsigned long currentTime, bool countLoops);
 };
 
 #endif // ANIMATOR_H

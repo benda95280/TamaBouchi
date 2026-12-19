@@ -17,7 +17,8 @@ CharacterManager *CharacterManager::getInstance()
 {
     if (_instance == nullptr)
     {
-        _instance = new CharacterManager();
+        static CharacterManager instance;
+        _instance = &instance;
     }
     return _instance;
 }
@@ -66,7 +67,8 @@ void CharacterManager::loadLevelData(uint32_t level)
     }
     
     debugPrintf(DebugFeature::CHARACTER_MANAGER, "Loading character data for Level %u...\r\n", level);
-    CharacterLevelData data{ .level = level };
+    CharacterLevelData data{};
+    data.level = level;
 
     switch (level)
     {
@@ -97,7 +99,6 @@ void CharacterManager::loadLevelData(uint32_t level)
 }
 void CharacterManager::updateLevel(uint32_t currentAge)
 {
-    uint32_t targetLevel = 0;
     const CharacterLevelData *foundData = nullptr;
 
     // [OPTIMIZATION] Find the highest level definition that is less than or equal to currentAge
@@ -216,13 +217,12 @@ uint32_t CharacterManager::getCurrentManagedLevel() const
 {
     return (_currentLevelData) ? _currentLevelData->level : 0; // Default to 0 if no data
 }
-const std::vector<Sickness> &CharacterManager::getAvailableSicknesses() const
+std::span<const Sickness> CharacterManager::getAvailableSicknesses() const
 {
-    static const std::vector<Sickness> emptyVector;
     if (!_currentLevelData)
     {
         debugPrint(DebugFeature::CHARACTER_MANAGER, "CharacterManager::getAvailableSicknesses Warning: No current level data!");
-        return emptyVector;
+        return {};
     }
     return _currentLevelData->availableSicknesses;
 }

@@ -39,6 +39,13 @@ th{color:#aaa;width:40%;font-size:0.9em;}td span{font-weight:bold;color:#fff;}
 .nav-links a:hover{background-color:#0056b3;transform:translateY(-2px);}
 
 .status-grid{display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:1.5rem;}
+.tcp-banner{display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;padding:0.75rem 1rem;border-radius:8px;color:#fff;font-weight:bold;box-shadow:0 4px 8px rgba(0,0,0,0.35);}
+.tcp-banner.pending{display:flex;background-color:#b45309;border:1px solid #f59e0b;}
+.tcp-banner.connected{display:flex;background-color:#166534;border:1px solid #22c55e;}
+.tcp-banner-btns{display:flex;gap:0.5rem;}
+.tcp-banner button{border:0;border-radius:5px;padding:6px 14px;color:#fff;font-weight:bold;cursor:pointer;}
+.tcp-btn-ok{background-color:#16a34a;}
+.tcp-btn-kill{background-color:#dc2626;}
 @media (max-width: 600px) { h2 { font-size: 1.2rem; } .header { padding: 0 1rem; } }
 </style></head><body>
 
@@ -58,6 +65,10 @@ th{color:#aaa;width:40%;font-size:0.9em;}td span{font-weight:bold;color:#fff;}
 </div>
 
 <div class='main-container'>
+  <div id='tcp_banner' class='tcp-banner'>
+    <span id='tcp_banner_text'></span>
+    <span id='tcp_banner_btns' class='tcp-banner-btns'></span>
+  </div>
   <div class='widget'>
     <h2>Device Information</h2>
     <table>
@@ -255,9 +266,37 @@ document.getElementById('heap_bar').textContent = pc + '%';
 document.getElementById('heap_tooltip').textContent = 'Used: ' + used + ' / Total: ' + d.heap_total + ' (Min Free: ' + d.heap_min + ')';
 
 }).catch(e=>console.error('Error fetching stats:',e));}
+function tcpAction(op){
+  fetch('/tcp_action?op='+encodeURIComponent(op),{method:'POST'}).then(()=>fetchTcpStatus()).catch(()=>{});
+}
+function fetchTcpStatus(){
+  fetch('/tcp_status').then(r=>r.json()).then(d=>{
+    const bar=document.getElementById('tcp_banner');
+    const txt=document.getElementById('tcp_banner_text');
+    const btns=document.getElementById('tcp_banner_btns');
+    if(!bar||!txt||!btns)return;
+    btns.innerHTML='';
+    if(d.state==='pending'){
+      bar.className='tcp-banner pending';
+      txt.textContent='TCP Shell request from '+d.ip+' ('+d.rem+'s)';
+      const ok=document.createElement('button');ok.className='tcp-btn-ok';ok.textContent='Approve';ok.onclick=()=>tcpAction('approve');
+      const no=document.createElement('button');no.className='tcp-btn-kill';no.textContent='Deny';no.onclick=()=>tcpAction('deny');
+      btns.appendChild(ok);btns.appendChild(no);
+    }else if(d.state==='connected'){
+      bar.className='tcp-banner connected';
+      txt.textContent='TCP Shell connected: '+d.ip;
+      const k=document.createElement('button');k.className='tcp-btn-kill';k.textContent='Kill';k.onclick=()=>tcpAction('kill');
+      btns.appendChild(k);
+    }else{
+      bar.className='tcp-banner';
+    }
+  }).catch(()=>{});
+}
 document.addEventListener('DOMContentLoaded',function(){
     fetchData();
+    fetchTcpStatus();
     setInterval(fetchData,5000);
+    setInterval(fetchTcpStatus,2000);
 
     const timeSlider = document.getElementById('time_slider');
     const todSpan = document.getElementById('stat_timeofday');

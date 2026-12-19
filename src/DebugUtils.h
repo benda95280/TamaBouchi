@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include <cstdint>
+#include <string_view>
 
 enum class DebugFeature : uint8_t {
     MASTER = 0,
@@ -26,6 +27,11 @@ enum class DebugFeature : uint8_t {
     COUNT
 };
 
+inline constexpr uint32_t CRITICAL_DEBUG_FLAGS =
+    (1UL << static_cast<uint8_t>(DebugFeature::MASTER)) |
+    (1UL << static_cast<uint8_t>(DebugFeature::SYSTEM)) |
+    (1UL << static_cast<uint8_t>(DebugFeature::WIFI_MANAGER));
+
 extern uint32_t debugFlags;
 
 inline bool isDebugEnabled(DebugFeature feature) {
@@ -33,12 +39,17 @@ inline bool isDebugEnabled(DebugFeature feature) {
     return (debugFlags & (1UL << static_cast<uint8_t>(feature))) != 0;
 }
 
-bool isDebugEnabled(const char* feature);
-void debugPrint(DebugFeature feature, const char* message);
+void debugPrint(DebugFeature feature, std::string_view message);
+inline void debugPrint(DebugFeature feature, const char* message) {
+    debugPrint(feature, message ? std::string_view(message) : std::string_view{});
+}
 void debugPrintf(DebugFeature feature, const char* format, ...);
 void debugPrint_P(DebugFeature feature, const char* pgmMessage);
 void debugPrintf_P(DebugFeature feature, const char* pgmFormat, ...);
-bool setDebugFlag(const char* feature, bool value);
+bool setDebugFlag(std::string_view feature, bool value);
+inline bool setDebugFlag(const char* feature, bool value) {
+    return feature ? setDebugFlag(std::string_view(feature), value) : false;
+}
 void printDebugConfig(Print& p);
 
 // Unconditional logging for system errors (outputs to WebSerial and Hardware Serial)

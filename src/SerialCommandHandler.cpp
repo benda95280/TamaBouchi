@@ -24,6 +24,8 @@
 #include "esp_wifi.h"
 #include <array>
 #include <algorithm>
+#include <charconv>
+#include <cstdlib>
 
 extern unsigned long lastActivityTime;
 
@@ -33,62 +35,52 @@ SerialCommandHandler::SerialCommandHandler(GameContext& context)
     : _context(context), _commandLen(0)
 {
     memset(_commandBuffer, 0, sizeof(_commandBuffer));
-    initCommandList();
 }
 
-void SerialCommandHandler::initCommandList() {
-    _commandList = {{
-        {"help", &SerialCommandHandler::handleHelp},
-        {"get_system_info", &SerialCommandHandler::handleGetSystemInfo},
-        {"heap_diag", &SerialCommandHandler::handleHeapDiag},
-        {"set_wifi_ssid", &SerialCommandHandler::handleSetWifiSsid},
-        {"set_wifi_pwd", &SerialCommandHandler::handleSetWifiPwd},
-        {"save_wifi", &SerialCommandHandler::handleSaveWifi},
-        {"toggle_wifi_ps", &SerialCommandHandler::handleToggleWifiPs},
-        {"toggle_time", &SerialCommandHandler::handleToggleTime},
-        {"trigger_star", &SerialCommandHandler::handleTriggerStar},
-        {"reset", &SerialCommandHandler::handleReset},
-        {"get_stats", &SerialCommandHandler::handleGetStats},
-        {"add_points", &SerialCommandHandler::handleAddPoints},
-        {"set_bg_seed", &SerialCommandHandler::handleSetBgSeed},
-        {"get_weather", &SerialCommandHandler::handleGetWeather},
-        {"set_weather", &SerialCommandHandler::handleSetWeather},
-        {"add_effect", &SerialCommandHandler::handleAddEffect},
-        {"set_wind", &SerialCommandHandler::handleSetWind},
-        {"spawn_birds", &SerialCommandHandler::handleSpawnBirds},
-        {"set_sickness", &SerialCommandHandler::handleSetSickness},
-        {"set_fatigue", &SerialCommandHandler::handleSetFatigue},
-        {"force_sleep", &SerialCommandHandler::handleForceSleep},
-        {"anim_snooze", &SerialCommandHandler::handleAnimSnooze},
-        {"anim_lean", &SerialCommandHandler::handleAnimLean},
-        {"anim_fly", &SerialCommandHandler::handleAnimFly},
-        {"anim_path", &SerialCommandHandler::handleAnimPath},
-        {"dialog_show", &SerialCommandHandler::handleDialogShow},
-        {"dialog_temp", &SerialCommandHandler::handleDialogTemp},
-        {"list_scenes", &SerialCommandHandler::handleListScenes},
-        {"set_scene", &SerialCommandHandler::handleSetScene},
-        {"set_prequel_stage", &SerialCommandHandler::handleSetPrequelStage},
-        {"reboot", &SerialCommandHandler::handleReboot},
-        {"debug_status", &SerialCommandHandler::handleDebugStatus},
-        {"debug_enable", &SerialCommandHandler::handleDebugEnable},
-        {"debug_disable", &SerialCommandHandler::handleDebugDisable},
-        {"debug_enable_all", &SerialCommandHandler::handleDebugEnableAll},
-        {"debug_disable_all", &SerialCommandHandler::handleDebugDisableAll}
-    }};
+void SerialCommandHandler::redrawPromptCallback(void* ctx, HardwareSerial& out) {
+    SerialCommandHandler* self = static_cast<SerialCommandHandler*>(ctx);
+    if (!self) return;
+    char snapshot[sizeof(self->_commandBuffer)];
+    int len = 0;
+    portENTER_CRITICAL(&self->_promptMux);
+    len = self->_commandLen;
+    if (len > 0) {
+        if (len >= static_cast<int>(sizeof(snapshot))) {
+            len = static_cast<int>(sizeof(snapshot)) - 1;
+        }
+        memcpy(snapshot, self->_commandBuffer, static_cast<size_t>(len));
+    }
+    snapshot[len] = '\0';
+    portEXIT_CRITICAL(&self->_promptMux);
 
-    std::sort(_commandList.begin(), _commandList.end(), [](const CmdEntry& a, const CmdEntry& b) {
-        return strcmp(a.name, b.name) < 0;
-    });
+    out.write(reinterpret_cast<const uint8_t*>(PROMPT_STR), sizeof(PROMPT_STR) - 1);
+    if (len > 0) {
+        out.write(reinterpret_cast<const uint8_t*>(snapshot), static_cast<size_t>(len));
+    }
 }
 
 void SerialCommandHandler::init() {
+    portENTER_CRITICAL(&_promptMux);
     _commandLen = 0;
     _commandBuffer[0] = '\0';
-    _context.serialForwarder->print(PROMPT_STR); 
+    portEXIT_CRITICAL(&_promptMux);
+    if (_context.serialForwarder) {
+        _context.serialForwarder->setPromptRedraw(&SerialCommandHandler::redrawPromptCallback, this);
+        _context.serialForwarder->setPromptActive(true);
+        _context.serialForwarder->writeInteractive(PROMPT_STR);
+    }
 }
 
 void SerialCommandHandler::handleSerialInput() { 
     static bool lastCharWasCR = false;
+    char echoBuf[32];
+    size_t echoLen = 0;
+    auto flushEcho = [&]() {
+        if (echoLen > 0 && _context.serialForwarder) {
+            _context.serialForwarder->writeInteractive(reinterpret_cast<const uint8_t*>(echoBuf), echoLen);
+            echoLen = 0;
+        }
+    };
 
     while (Serial.available() > 0) { 
         char receivedChar = Serial.read(); 
@@ -101,62 +93,144 @@ void SerialCommandHandler::handleSerialInput() {
         lastCharWasCR = (receivedChar == '\r');
 
         if (receivedChar == '\n' || receivedChar == '\r') { 
-            if (_commandLen > 0) { 
-                _context.serialForwarder->println(); 
-                processSerialCommand(_commandBuffer); 
+            flushEcho();
+            if (_context.serialForwarder) {
+                _context.serialForwarder->setPromptActive(false);
+                _context.serialForwarder->writeInteractive("\r\n");
+            }
+            if (_commandLen > 0) {
+                char execBuf[sizeof(_commandBuffer)];
+                portENTER_CRITICAL(&_promptMux);
+                memcpy(execBuf, _commandBuffer, sizeof(execBuf));
                 _commandLen = 0;
                 _commandBuffer[0] = '\0';
-                _context.serialForwarder->print(PROMPT_STR); 
-            } else { 
-                _context.serialForwarder->println(); 
-                _context.serialForwarder->print(PROMPT_STR); 
-            } 
+                portEXIT_CRITICAL(&_promptMux);
+                processSerialCommand(execBuf);
+            }
+            if (_context.serialForwarder) {
+                _context.serialForwarder->setPromptActive(true);
+                _context.serialForwarder->writeInteractive(PROMPT_STR);
+            }
         } else if (receivedChar == '\b' || receivedChar == 127) { 
+            flushEcho();
+            bool deleted = false;
+            portENTER_CRITICAL(&_promptMux);
             if (_commandLen > 0) { 
                 _commandLen--;
                 _commandBuffer[_commandLen] = '\0';
-                _context.serialForwarder->print("\b \b"); 
-            } 
+                deleted = true;
+            }
+            portEXIT_CRITICAL(&_promptMux);
+            if (deleted && _context.serialForwarder) {
+                _context.serialForwarder->writeInteractive("\b \b");
+            }
         } else if (isPrintable(receivedChar)) { 
+            bool added = false;
+            portENTER_CRITICAL(&_promptMux);
             if (_commandLen < (int)sizeof(_commandBuffer) - 1) { 
                 _commandBuffer[_commandLen++] = receivedChar;
                 _commandBuffer[_commandLen] = '\0';
-                char echoBuf[2] = { receivedChar, '\0' };
-                _context.serialForwarder->print(echoBuf);
+                added = true;
+            }
+            portEXIT_CRITICAL(&_promptMux);
+            if (added) {
+                echoBuf[echoLen++] = receivedChar;
+                if (echoLen == sizeof(echoBuf)) {
+                    flushEcho();
+                }
             } 
         } 
     }
+    flushEcho();
 }
 
-void SerialCommandHandler::processSerialCommand(const char* commandLine) {
-    if (!commandLine || strlen(commandLine) == 0) return;
+const SerialCommandHandler::CmdEntry (&SerialCommandHandler::commandTable())[SerialCommandHandler::NUM_COMMANDS] {
+    static constexpr CmdEntry kCommandList[NUM_COMMANDS] = {
+        {"add_effect",        &SerialCommandHandler::handleAddEffect},
+        {"add_points",        &SerialCommandHandler::handleAddPoints},
+        {"anim_fly",          &SerialCommandHandler::handleAnimFly},
+        {"anim_lean",         &SerialCommandHandler::handleAnimLean},
+        {"anim_path",         &SerialCommandHandler::handleAnimPath},
+        {"anim_snooze",       &SerialCommandHandler::handleAnimSnooze},
+        {"debug_disable",     &SerialCommandHandler::handleDebugDisable},
+        {"debug_disable_all", &SerialCommandHandler::handleDebugDisableAll},
+        {"debug_enable",      &SerialCommandHandler::handleDebugEnable},
+        {"debug_enable_all",  &SerialCommandHandler::handleDebugEnableAll},
+        {"debug_status",      &SerialCommandHandler::handleDebugStatus},
+        {"dialog_show",       &SerialCommandHandler::handleDialogShow},
+        {"dialog_temp",       &SerialCommandHandler::handleDialogTemp},
+        {"force_sleep",       &SerialCommandHandler::handleForceSleep},
+        {"get_stats",         &SerialCommandHandler::handleGetStats},
+        {"get_system_info",   &SerialCommandHandler::handleGetSystemInfo},
+        {"get_weather",       &SerialCommandHandler::handleGetWeather},
+        {"heap_diag",         &SerialCommandHandler::handleHeapDiag},
+        {"help",              &SerialCommandHandler::handleHelp},
+        {"list_scenes",       &SerialCommandHandler::handleListScenes},
+        {"reboot",            &SerialCommandHandler::handleReboot},
+        {"reset",             &SerialCommandHandler::handleReset},
+        {"save_wifi",         &SerialCommandHandler::handleSaveWifi},
+        {"set_bg_seed",       &SerialCommandHandler::handleSetBgSeed},
+        {"set_fatigue",       &SerialCommandHandler::handleSetFatigue},
+        {"set_prequel_stage", &SerialCommandHandler::handleSetPrequelStage},
+        {"set_scene",         &SerialCommandHandler::handleSetScene},
+        {"set_sickness",      &SerialCommandHandler::handleSetSickness},
+        {"set_weather",       &SerialCommandHandler::handleSetWeather},
+        {"set_wifi_pwd",      &SerialCommandHandler::handleSetWifiPwd},
+        {"set_wifi_ssid",     &SerialCommandHandler::handleSetWifiSsid},
+        {"set_wind",          &SerialCommandHandler::handleSetWind},
+        {"spawn_birds",       &SerialCommandHandler::handleSpawnBirds},
+        {"toggle_time",       &SerialCommandHandler::handleToggleTime},
+        {"toggle_wifi_ps",    &SerialCommandHandler::handleToggleWifiPs},
+        {"trigger_star",      &SerialCommandHandler::handleTriggerStar}
+    };
+    static_assert([]() constexpr {
+        for (size_t i = 1; i < NUM_COMMANDS; ++i) {
+            if (!(std::string_view(kCommandList[i - 1].name) < std::string_view(kCommandList[i].name))) {
+                return false;
+            }
+        }
+        return true;
+    }(), "kCommandList must remain sorted for std::lower_bound");
+    return kCommandList;
+}
+
+const char* SerialCommandHandler::getCommandName(size_t index) {
+    if (index >= NUM_COMMANDS) return nullptr;
+    return commandTable()[index].name;
+}
+
+void SerialCommandHandler::processSerialCommand(std::string_view commandLine) {
+    commandLine = trim(commandLine);
+    if (commandLine.empty()) return;
     
     updateLastActivityTime();
-
-    // Copy to internal static buffer to avoid modifying const char* or using heap
-    strncpy(_commandBuffer, commandLine, sizeof(_commandBuffer) - 1);
-    _commandBuffer[sizeof(_commandBuffer) - 1] = '\0';
 
     if (!_context.gameStats) {
         _context.serialForwarder->println("Error: GameStats object not ready.");
         return;
     }
 
-    char* saveptr;
-    char* cmdName = strtok_r(_commandBuffer, " ", &saveptr);
-    if (!cmdName) return;
+    std::string_view cmdNameView;
+    std::string_view args;
+    splitArgs(commandLine, cmdNameView, args);
+    args = trim(args);
 
-    // Convert command name to lowercase for search
-    for (char* p = cmdName; *p; ++p) *p = (char)tolower((unsigned char)*p);
+    char cmdBuf[32];
+    if (cmdNameView.empty() || cmdNameView.size() >= sizeof(cmdBuf)) {
+        _context.serialForwarder->println("Error: Unknown command. Enter 'help' for list.");
+        return;
+    }
+    for (size_t i = 0; i < cmdNameView.size(); ++i) {
+        cmdBuf[i] = static_cast<char>(tolower(static_cast<unsigned char>(cmdNameView[i])));
+    }
+    cmdBuf[cmdNameView.size()] = '\0';
 
-    char* argsCStr = strtok_r(nullptr, "", &saveptr); // Get the rest of the string
-    std::string_view args = argsCStr ? argsCStr : "";
-
-    auto it = std::lower_bound(_commandList.begin(), _commandList.end(), cmdName, [](const CmdEntry& entry, const char* name) {
+    const auto& commandList = commandTable();
+    auto it = std::lower_bound(commandList, commandList + NUM_COMMANDS, cmdBuf, [](const CmdEntry& entry, const char* name) {
         return strcmp(entry.name, name) < 0;
     });
 
-    if (it != _commandList.end() && strcmp(it->name, cmdName) == 0) {
+    if (it != commandList + NUM_COMMANDS && strcmp(it->name, cmdBuf) == 0) {
         (this->*(it->handler))(args);
     } else {
         _context.serialForwarder->println("Error: Unknown command. Enter 'help' for list.");
@@ -168,11 +242,7 @@ void SerialCommandHandler::processSerialCommand(const char* commandLine) {
 // ============================================================================
 
 bool SerialCommandHandler::iequals(std::string_view a, std::string_view b) {
-    if (a.size() != b.size()) return false;
-    for (size_t i = 0; i < a.size(); ++i) {
-        if (tolower(a[i]) != tolower(b[i])) return false;
-    }
-    return true;
+    return GameMath::iequals(a, b);
 }
 
 std::string_view SerialCommandHandler::trim(std::string_view sv) {
@@ -183,22 +253,19 @@ std::string_view SerialCommandHandler::trim(std::string_view sv) {
 }
 
 int SerialCommandHandler::svToInt(std::string_view sv) {
+    sv = trim(sv);
     if (sv.empty()) return 0;
-    // For simple conversion without allocation, we can use a temporary null-terminated buffer if small
-    char buf[16];
-    size_t len = std::min(sv.size(), sizeof(buf) - 1);
-    memcpy(buf, sv.data(), len);
-    buf[len] = '\0';
-    return atoi(buf);
+    int value = 0;
+    std::from_chars(sv.data(), sv.data() + sv.size(), value);
+    return value;
 }
 
 float SerialCommandHandler::svToFloat(std::string_view sv) {
+    sv = trim(sv);
     if (sv.empty()) return 0.0f;
     char buf[32];
-    size_t len = std::min(sv.size(), sizeof(buf) - 1);
-    memcpy(buf, sv.data(), len);
-    buf[len] = '\0';
-    return atof(buf);
+    GameMath::copyStringView(sv, buf, sizeof(buf));
+    return strtof(buf, nullptr);
 }
 
 void SerialCommandHandler::splitArgs(std::string_view args, std::string_view& arg1, std::string_view& arg2) {
@@ -209,14 +276,6 @@ void SerialCommandHandler::splitArgs(std::string_view args, std::string_view& ar
     } else { 
         arg1 = args; arg2 = ""; 
     }
-}
-
-void SerialCommandHandler::parseFeatureString(std::string_view args, char* outBuf, size_t maxLen) {
-    std::string_view feature = trim(args);
-    size_t copyLen = std::min(feature.size(), maxLen - 1);
-    memcpy(outBuf, feature.data(), copyLen);
-    outBuf[copyLen] = '\0';
-    for (char* p = outBuf; *p; ++p) *p = (char)toupper((unsigned char)*p);
 }
 
 // ============================================================================
@@ -233,7 +292,7 @@ void SerialCommandHandler::handleToggleTime(std::string_view args) {
 }
 
 void SerialCommandHandler::handleTriggerStar(std::string_view args) {
-    float timeOfDay = (float)(_context.gameStats->getActiveRuntimeMs() % GAME_DAY_DURATION_MS) / (float)GAME_DAY_DURATION_MS;
+    float timeOfDay = _context.gameStats->getTimeOfDayFraction();
     if (timeOfDay >= 0.2f && timeOfDay <= 0.8f) {
         _context.serialForwarder->println("Error: Shooting stars can only be triggered at night (timeOfDay < 0.2 or > 0.8).");
         return;
@@ -253,11 +312,10 @@ void SerialCommandHandler::handleHeapDiag(std::string_view args) {
     std::string_view label = trim(args);
     if (!label.empty()) {
         char labelBuf[32];
-        size_t copyLen = std::min(label.size(), sizeof(labelBuf) - 1);
-        memcpy(labelBuf, label.data(), copyLen);
-        labelBuf[copyLen] = '\0';
-        _context.serialForwarder->printf("[HEAP_DIAG:%s] Free: %u, Min Free: %u, Largest Block: %u\r\n",
-            labelBuf, esp_get_free_heap_size(), esp_get_minimum_free_heap_size(),
+        GameMath::copyStringView(label, labelBuf, sizeof(labelBuf));
+        _context.serialForwarder->printf("[HEAP_DIAG:%s] Free: %lu, Min Free: %lu, Largest Block: %u\r\n",
+            labelBuf, static_cast<unsigned long>(esp_get_free_heap_size()),
+            static_cast<unsigned long>(esp_get_minimum_free_heap_size()),
             heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
     } else {
         HeapDiagnostics::printDetailedStats();
@@ -267,10 +325,12 @@ void SerialCommandHandler::handleHeapDiag(std::string_view args) {
 void SerialCommandHandler::handleSetWifiSsid(std::string_view args) {
     std::string_view ssid = trim(args);
     if (!ssid.empty()) {
+        if (!_context.preferences) {
+            _context.serialForwarder->println("Error: Preferences not available.");
+            return;
+        }
         char ssidBuf[64];
-        size_t copyLen = std::min(ssid.size(), sizeof(ssidBuf) - 1);
-        memcpy(ssidBuf, ssid.data(), copyLen);
-        ssidBuf[copyLen] = '\0';
+        GameMath::copyStringView(ssid, ssidBuf, sizeof(ssidBuf));
         _context.preferences->begin(PREF_WIFI_NAMESPACE, false);
         _context.preferences->putString("temp_ssid", ssidBuf);
         _context.preferences->end();
@@ -281,11 +341,13 @@ void SerialCommandHandler::handleSetWifiSsid(std::string_view args) {
 }
 
 void SerialCommandHandler::handleSetWifiPwd(std::string_view args) {
+    if (!_context.preferences) {
+        _context.serialForwarder->println("Error: Preferences not available.");
+        return;
+    }
     std::string_view pwd = trim(args);
     char pwdBuf[64];
-    size_t copyLen = std::min(pwd.size(), sizeof(pwdBuf) - 1);
-    memcpy(pwdBuf, pwd.data(), copyLen);
-    pwdBuf[copyLen] = '\0';
+    GameMath::copyStringView(pwd, pwdBuf, sizeof(pwdBuf));
     _context.preferences->begin(PREF_WIFI_NAMESPACE, false);
     _context.preferences->putString("temp_pwd", pwdBuf);
     _context.preferences->end();
@@ -293,13 +355,19 @@ void SerialCommandHandler::handleSetWifiPwd(std::string_view args) {
 }
 
 void SerialCommandHandler::handleSaveWifi(std::string_view args) {
+    if (!_context.preferences || !_context.wifiManager) {
+        _context.serialForwarder->println("Error: Preferences or WiFiManager not available.");
+        return;
+    }
+    char temp_ssid[33] = "";
+    char temp_pwd[65] = "";
     _context.preferences->begin(PREF_WIFI_NAMESPACE, false);
-    String temp_ssid = _context.preferences->getString("temp_ssid", "");
-    String temp_pwd = _context.preferences->getString("temp_pwd", "");
+    _context.preferences->getString("temp_ssid", temp_ssid, sizeof(temp_ssid));
+    _context.preferences->getString("temp_pwd", temp_pwd, sizeof(temp_pwd));
     _context.preferences->remove("temp_ssid"); _context.preferences->remove("temp_pwd");
     _context.preferences->end();
-    if (temp_ssid.length() > 0) {
-        _context.wifiManager->saveCredentials(temp_ssid.c_str(), temp_pwd.c_str());
+    if (temp_ssid[0] != '\0') {
+        _context.wifiManager->saveCredentials(temp_ssid, temp_pwd);
         _context.serialForwarder->println("WiFi credentials saved. Restarting WiFi connection...");
         WiFi.disconnect();
         _context.serialForwarder->println("Note: WiFi connection might require manual restart or device reboot.");
@@ -322,11 +390,14 @@ void SerialCommandHandler::handleReset(std::string_view args) {
         _context.gameStats->clearPrefs();
         _context.serialForwarder->println("Tama stats reset.");
     } else if (iequals(target, "settings")) {
+        if (!_context.wifiManager) { _context.serialForwarder->println("Error: WiFiManager not available."); return; }
         _context.wifiManager->clearCredentials();
         _context.serialForwarder->println("Settings reset. Restart recommended.");
     } else if (iequals(target, "all")) {
         _context.gameStats->clearPrefs();
-        _context.wifiManager->clearCredentials();
+        if (_context.wifiManager) {
+            _context.wifiManager->clearCredentials();
+        }
         _context.serialForwarder->println("ALL data reset. Restart recommended.");
     } else {
         _context.serialForwarder->println("Error: Invalid reset target. Use 'tama', 'settings', or 'all'.");
@@ -334,30 +405,55 @@ void SerialCommandHandler::handleReset(std::string_view args) {
 }
 
 void SerialCommandHandler::handleGetStats(std::string_view args) {
-    _context.serialForwarder->println("\r\nCurrent Game Stats:");
-    _context.serialForwarder->printf("  Running Time: %lu ms\r\n", (unsigned long)_context.gameStats->runningTime);
-    _context.serialForwarder->printf("  Playing Time: %u min\r\n", _context.gameStats->playingTimeMinutes);
-    _context.serialForwarder->printf("  Points: %u\r\n", _context.gameStats->points);
-    _context.serialForwarder->printf("  Age: %u\r\n", _context.gameStats->age);
-    _context.serialForwarder->printf("  Weight: %u\r\n", _context.gameStats->weight);
-    _context.serialForwarder->printf("  Health: %u\r\n", _context.gameStats->health);
-    _context.serialForwarder->printf("  Happiness: %u\r\n", _context.gameStats->happiness);
-    _context.serialForwarder->printf("  Dirty: %u\r\n", _context.gameStats->dirty);
-    _context.serialForwarder->printf("  Hunger: %u\r\n", _context.gameStats->hunger);
-    _context.serialForwarder->printf("  Fatigue: %u\r\n", _context.gameStats->fatigue);
-    _context.serialForwarder->printf("  Sickness: %s\r\n", _context.gameStats->getSicknessString());
-    _context.serialForwarder->printf("  Sleeping: %s\r\n", _context.gameStats->isSleeping ? "Yes" : "No");
-    _context.serialForwarder->printf("  Poop Count: %u\r\n", _context.gameStats->poopCount);
-    _context.serialForwarder->printf("  Money: %u\r\n", _context.gameStats->money);
-    _context.serialForwarder->printf("  Language: %d\r\n", (int)_context.gameStats->selectedLanguage);
-    _context.serialForwarder->printf("  Prequel Stage: %d\r\n", (int)_context.gameStats->completedPrequelStage);
+    char outBuf[512];
+    const GameStats* gs = _context.gameStats;
+    int len = snprintf(outBuf, sizeof(outBuf),
+        "\r\nCurrent Game Stats:\r\n"
+        "  Running Time: %lu ms\r\n"
+        "  Playing Time: %lu min\r\n"
+        "  Points: %lu\r\n"
+        "  Age: %lu\r\n"
+        "  Weight: %u\r\n"
+        "  Health: %u\r\n"
+        "  Happiness: %u (mod: %u)\r\n"
+        "  Dirty: %u\r\n"
+        "  Hunger: %u\r\n"
+        "  Fatigue: %u\r\n"
+        "  Sickness: %s\r\n"
+        "  Sleeping: %s\r\n"
+        "  Poop Count: %u\r\n"
+        "  Money: %lu\r\n"
+        "  Language: %d\r\n"
+        "  Prequel Stage: %d\r\n",
+        static_cast<unsigned long>(gs->runningTime),
+        static_cast<unsigned long>(gs->playingTimeMinutes),
+        static_cast<unsigned long>(gs->points),
+        static_cast<unsigned long>(gs->age),
+        gs->weight,
+        gs->health,
+        gs->happiness,
+        gs->getModifiedHappiness(),
+        gs->dirty,
+        gs->hunger,
+        gs->fatigue,
+        gs->getSicknessString(),
+        gs->isSleeping ? "Yes" : "No",
+        gs->poopCount,
+        static_cast<unsigned long>(gs->money),
+        static_cast<int>(gs->selectedLanguage),
+        static_cast<int>(gs->completedPrequelStage));
+    if (len > 0) {
+        size_t toWrite = (static_cast<size_t>(len) < sizeof(outBuf)) ? static_cast<size_t>(len) : (sizeof(outBuf) - 1);
+        _context.serialForwarder->write(reinterpret_cast<const uint8_t*>(outBuf), toWrite);
+    }
 }
 
 void SerialCommandHandler::handleAddPoints(std::string_view args) {
     int amount = svToInt(args);
     if (amount > 0) {
         _context.gameStats->addPoints(amount);
-        _context.serialForwarder->printf("Added %d points. Total points: %u, New Age: %u\r\n", amount, _context.gameStats->points, _context.gameStats->age);
+        _context.serialForwarder->printf("Added %d points. Total points: %lu, New Age: %lu\r\n",
+            amount, static_cast<unsigned long>(_context.gameStats->points), static_cast<unsigned long>(_context.gameStats->age));
     } else {
         _context.serialForwarder->println("Error: Invalid amount.");
     }
@@ -368,7 +464,7 @@ void SerialCommandHandler::handleSetBgSeed(std::string_view args) {
     if (newSeed != 0) {
         _context.gameStats->backgroundSeed = newSeed;
         _context.gameStats->save();
-        _context.serialForwarder->printf("Background seed set to: %u\r\n", newSeed);
+        _context.serialForwarder->printf("Background seed set to: %lu\r\n", static_cast<unsigned long>(newSeed));
     } else {
         _context.serialForwarder->println("Error: Seed cannot be 0.");
     }
@@ -384,7 +480,7 @@ void SerialCommandHandler::handleGetWeather(std::string_view args) {
     _context.serialForwarder->printf("Active Effects: %s\r\n", effectsBuf);
     _context.serialForwarder->printf("Next Change In: %ld ms (~%ld mins)\r\n", remainingMs, remainingMs / 60000);
     _context.serialForwarder->printf("Intensity State: %s\r\n", WeatherManager::rainStateToString(_context.weatherManager->getRainIntensityState()));
-    _context.serialForwarder->printf("Wind Factor: %.2f\r\n", _context.weatherManager->getActualWindFactor());
+    _context.serialForwarder->printf("Wind Factor: %.2f\r\n", static_cast<double>(_context.weatherManager->getActualWindFactor()));
     _context.serialForwarder->printf("Particle Density: %d%%\r\n", _context.weatherManager->getIntensityAdjustedDensity());
 }
 
@@ -412,9 +508,7 @@ void SerialCommandHandler::handleAddEffect(std::string_view args) {
     if (!_context.weatherManager) { _context.serialForwarder->println("Error: WeatherManager not ready."); return; }
     std::string_view effectStr = trim(args);
     char effectBuf[32];
-    size_t copyLen = std::min(effectStr.size(), sizeof(effectBuf) - 1);
-    memcpy(effectBuf, effectStr.data(), copyLen);
-    effectBuf[copyLen] = '\0';
+    GameMath::copyStringView(effectStr, effectBuf, sizeof(effectBuf));
     _context.weatherManager->forceAddSecondaryEffect(effectBuf);
 }
 
@@ -422,7 +516,7 @@ void SerialCommandHandler::handleSetWind(std::string_view args) {
     if (!_context.weatherManager) { _context.serialForwarder->println("Error: WeatherManager not ready."); return; }
     float windFactor = svToFloat(trim(args));
     _context.weatherManager->forceWind(windFactor);
-    _context.serialForwarder->printf("Wind factor transition forced to %.2f\r\n", windFactor);
+    _context.serialForwarder->printf("Wind factor transition forced to %.2f\r\n", static_cast<double>(windFactor));
 }
 
 void SerialCommandHandler::handleSpawnBirds(std::string_view args) {
@@ -451,10 +545,9 @@ void SerialCommandHandler::handleSetSickness(std::string_view args) {
         _context.serialForwarder->println("Error: Invalid sickness type name."); 
     } else if (newSickness != Sickness::NONE && !_context.characterManager->isSicknessAvailable(newSickness)) {
         char typeBuf[32];
-        size_t copyLen = std::min(typeStr.size(), sizeof(typeBuf) - 1);
-        memcpy(typeBuf, typeStr.data(), copyLen);
-        typeBuf[copyLen] = '\0';
-        _context.serialForwarder->printf("Error: Sickness type '%s' is not available for the current character level (%u).\r\n", typeBuf, _context.characterManager->getCurrentManagedLevel());
+        GameMath::copyStringView(typeStr, typeBuf, sizeof(typeBuf));
+        _context.serialForwarder->printf("Error: Sickness type '%s' is not available for the current character level (%lu).\r\n",
+            typeBuf, static_cast<unsigned long>(_context.characterManager->getCurrentManagedLevel()));
     } else {
         if (!durationStr.empty()) {
             long durationHrs = svToInt(durationStr);
@@ -462,7 +555,6 @@ void SerialCommandHandler::handleSetSickness(std::string_view args) {
             else if (newSickness != Sickness::NONE) { _context.serialForwarder->println("Warning: Invalid duration, sickness indefinite."); }
         }
         _context.gameStats->setSickness(newSickness, durationMillis);
-        _context.gameStats->save();
         _context.serialForwarder->printf("Sickness set to %s", _context.gameStats->getSicknessString());
         if (durationMillis > 0) { _context.serialForwarder->printf(" for %lu hours.", durationMillis / 3600000UL); }
         else if (newSickness != Sickness::NONE) { _context.serialForwarder->print(" (indefinite)"); } 
@@ -500,8 +592,8 @@ void SerialCommandHandler::handleAnim(std::string_view args) {
         return; 
     }
     Scene* currentScene = _context.sceneManager->getCurrentScene();
-    String currentSceneNameString = _context.sceneManager->getCurrentSceneName();
-    std::string_view currentSceneName(currentSceneNameString.c_str());
+    const char* currentSceneNameCStr = _context.sceneManager->getCurrentSceneName();
+    std::string_view currentSceneName(currentSceneNameCStr ? currentSceneNameCStr : "");
     if (currentScene && currentSceneName == "MAIN") {
         MainScene* mainScene = static_cast<MainScene*>(currentScene);
         bool success = false;
@@ -518,19 +610,13 @@ void SerialCommandHandler::handleAnim(std::string_view args) {
 
 void SerialCommandHandler::handleDialogShow(std::string_view args) {
     if (args.empty()) { _context.serialForwarder->println("Error: Message cannot be empty."); return; }
+    if (!_context.sceneManager) { _context.serialForwarder->println("Error: SceneManager (via context) not available."); return; }
     Scene* currentScene = _context.sceneManager->getCurrentScene();
     DialogBox* dialog = nullptr;
     if (currentScene) { dialog = currentScene->getDialogBox(); }
     if (dialog) {
-        char buf[128];
-        size_t len = std::min(args.size(), sizeof(buf) - 1);
-        memcpy(buf, args.data(), len);
-        buf[len] = '\0';
-        for (size_t i = 0; i < len; ++i) {
-            if (buf[i] == '\r') buf[i] = '\n'; 
-        }
-        _context.serialForwarder->printf("Showing permanent dialog: %s\r\n", buf);
-        dialog->show(buf);
+        _context.serialForwarder->printf("Showing permanent dialog: %.*s\r\n", static_cast<int>(args.size()), args.data());
+        dialog->show(args);
     } else { 
         _context.serialForwarder->println("Error: Current scene does not support dialogs or dialog not initialized."); 
     }
@@ -542,19 +628,13 @@ void SerialCommandHandler::handleDialogTemp(std::string_view args) {
     unsigned long durationMs = (unsigned long)svToInt(args.substr(0, spaceIndex));
     std::string_view message = args.substr(spaceIndex + 1);
     if (message.empty()) { _context.serialForwarder->println("Error: Message cannot be empty."); return; }
+    if (!_context.sceneManager) { _context.serialForwarder->println("Error: SceneManager (via context) not available."); return; }
     Scene* currentScene = _context.sceneManager->getCurrentScene();
     DialogBox* dialog = nullptr;
     if (currentScene) { dialog = currentScene->getDialogBox(); }
     if (dialog) {
-        char buf[128];
-        size_t len = std::min(message.size(), sizeof(buf) - 1);
-        memcpy(buf, message.data(), len);
-        buf[len] = '\0';
-        for (size_t i = 0; i < len; ++i) {
-            if (buf[i] == '\r') buf[i] = '\n'; 
-        }
-        _context.serialForwarder->printf("Showing temporary dialog for %lu ms: %s\r\n", durationMs, buf);
-        dialog->showTemporary(buf, durationMs);
+        _context.serialForwarder->printf("Showing temporary dialog for %lu ms: %.*s\r\n", durationMs, static_cast<int>(message.size()), message.data());
+        dialog->showTemporary(message, durationMs);
     } else { 
         _context.serialForwarder->println("Error: Current scene does not support dialogs or dialog not initialized."); 
     }
@@ -573,7 +653,6 @@ void SerialCommandHandler::handleSetPrequelStage(std::string_view args) {
     PrequelStage stage;
     if (stringToPrequelStage(stageValueStr, stage)) {
         _context.gameStats->setCompletedPrequelStage(stage);
-        _context.gameStats->save();
         _context.serialForwarder->printf("Prequel stage set to: %d\r\n", (int)stage);
     } else {
         _context.serialForwarder->println("Error: Invalid prequel stage value. Use 'NONE', 'LANG_SEL', 'S1', 'S2', 'S3', 'S4', 'FINISHED' or 0-6.");
@@ -592,24 +671,20 @@ void SerialCommandHandler::handleDebugStatus(std::string_view args) {
 }
 
 void SerialCommandHandler::handleDebugEnable(std::string_view args) {
-    char featureBuf[32];
-    parseFeatureString(args, featureBuf, sizeof(featureBuf));
-
-    if (setDebugFlag(featureBuf, true)) { 
-        _context.serialForwarder->printf("Debug enabled for feature: %s\r\n", featureBuf); 
+    std::string_view feature = trim(args);
+    if (setDebugFlag(feature, true)) { 
+        _context.serialForwarder->printf("Debug enabled for feature: %.*s\r\n", static_cast<int>(feature.size()), feature.data()); 
     } else { 
-        _context.serialForwarder->printf("Error: Unknown feature '%s'. Use debug_status to see available features.\r\n", featureBuf); 
+        _context.serialForwarder->printf("Error: Unknown feature '%.*s'. Use debug_status to see available features.\r\n", static_cast<int>(feature.size()), feature.data()); 
     }
 }
 
 void SerialCommandHandler::handleDebugDisable(std::string_view args) {
-    char featureBuf[32];
-    parseFeatureString(args, featureBuf, sizeof(featureBuf));
-
-    if (setDebugFlag(featureBuf, false)) { 
-        _context.serialForwarder->printf("Debug disabled for feature: %s\r\n", featureBuf); 
+    std::string_view feature = trim(args);
+    if (setDebugFlag(feature, false)) { 
+        _context.serialForwarder->printf("Debug disabled for feature: %.*s\r\n", static_cast<int>(feature.size()), feature.data()); 
     } else { 
-        _context.serialForwarder->printf("Error: Unknown feature '%s'. Use debug_status to see available features.\r\n", featureBuf); 
+        _context.serialForwarder->printf("Error: Unknown feature '%.*s'. Use debug_status to see available features.\r\n", static_cast<int>(feature.size()), feature.data()); 
     }
 }
 
@@ -624,49 +699,55 @@ void SerialCommandHandler::handleDebugDisableAll(std::string_view args) {
 }
 
 void SerialCommandHandler::printHelp() {
-    _context.serialForwarder->print("\r\nAvailable Commands:\r\n");
-    _context.serialForwarder->print("  help                      - Shows this help message.\r\n");
-    _context.serialForwarder->print("  get_system_info           - Displays various system metrics.\r\n");
-    _context.serialForwarder->print("  heap_diag [label]         - Shows detailed heap diagnostics (opt. label for logging).\r\n");
-    _context.serialForwarder->print("  set_wifi_ssid {ssid}      - Sets the WiFi SSID (requires save_wifi).\r\n");
-    _context.serialForwarder->print("  set_wifi_pwd {password}   - Sets the WiFi password (requires save_wifi).\r\n");
-    _context.serialForwarder->print("  save_wifi                 - Saves SSID/Password and restarts WiFi.\r\n");
-    _context.serialForwarder->print("  toggle_wifi_ps            - Toggles WiFi power saving.\r\n");
-    _context.serialForwarder->print("  toggle_time               - Toggles in-game time freeze (volatile).\r\n");
-    _context.serialForwarder->print("  trigger_star              - Triggers a shooting star (night only).\r\n");
-    _context.serialForwarder->print("  reset {tama|settings|all} - Resets Tama stats, WiFi settings, or all.\r\n");
-    _context.serialForwarder->print("  get_stats                 - Displays current game stats.\r\n");
-    _context.serialForwarder->print("  add_points {amount}       - Adds points to the tama.\r\n");
-    _context.serialForwarder->print("  set_bg_seed {number}      - Sets the procedural background seed.\r\n");
-    _context.serialForwarder->print("  get_weather               - Shows current weather composition and info.\r\n");
-    _context.serialForwarder->print("  set_weather {type} [dur]  - Sets weather (none,sunny,cloudy,rainy,storm) [opt. duration mins].\r\n"); 
-    _context.serialForwarder->print("  add_effect {fog|aurora|windy} - Adds a compatible secondary weather effect.\r\n");
-    _context.serialForwarder->print("  set_wind {factor}         - Sets wind factor (e.g., -1.5, 0.8, 0.0).\r\n");
-    _context.serialForwarder->print("  spawn_birds [count]       - Spawns a number of birds (default 3).\r\n");
-    _context.serialForwarder->print("  set_sickness {type} [dur] - Sets sickness (none,cold,hot,diarrhea,headache) [opt. duration hours].\r\n");
-    _context.serialForwarder->print("  set_fatigue {0-100}       - Sets current fatigue level.\r\n");
-    _context.serialForwarder->print("  force_sleep [minutes]     - Forces deep sleep. Opt. sets virtual sleep duration.\r\n");
-    _context.serialForwarder->print("  set_prequel_stage {stage} - Sets prequel stage (NONE, LANG_SEL, S1, S2, S3, S4, FINISHED or 0-6).\r\n");
-    _context.serialForwarder->print("  dialog_show {message}     - Shows a permanent message in active scene's dialog.\r\n");
-    _context.serialForwarder->print("  dialog_temp {ms} {msg}    - Shows a temporary message in active scene's dialog.\r\n");
-    _context.serialForwarder->print("  anim_snooze               - Triggers the Snooze animation (if MainScene active).\r\n");
-    _context.serialForwarder->print("  anim_lean                 - Triggers the Lean animation (if MainScene active).\r\n");
-    _context.serialForwarder->print("  anim_fly                  - Triggers a dynamic flying animation (if MainScene active).\r\n");
-    _context.serialForwarder->print("  list_scenes               - Lists available scene names.\r\n");
-    _context.serialForwarder->print("  set_scene <name>          - Sets the current scene by its registered name.\r\n");
-    _context.serialForwarder->print("  reboot                    - Reboots the device.\r\n");
-    _context.serialForwarder->print("\r\nDebugging Commands:\r\n");
-    _context.serialForwarder->print("  debug_status              - Shows current debug configuration.\r\n");
-    _context.serialForwarder->print("  debug_enable <feature>    - Enables debugging for a specific feature.\r\n");
-    _context.serialForwarder->print("  debug_disable <feature>   - Disables debugging for a specific feature.\r\n");
-    _context.serialForwarder->print("  debug_enable_all          - Enables all debugging features.\r\n");
-    _context.serialForwarder->print("  debug_disable_all         - Disables all debugging features.\r\n");
+    _context.serialForwarder->print(
+        "\r\nAvailable Commands:\r\n"
+        "  help                      - Shows this help message.\r\n"
+        "  get_system_info           - Displays various system metrics.\r\n"
+        "  heap_diag [label]         - Shows detailed heap diagnostics (opt. label for logging).\r\n"
+        "  set_wifi_ssid {ssid}      - Sets the WiFi SSID (requires save_wifi).\r\n"
+        "  set_wifi_pwd {password}   - Sets the WiFi password (requires save_wifi).\r\n"
+        "  save_wifi                 - Saves SSID/Password and restarts WiFi.\r\n"
+        "  toggle_wifi_ps            - Toggles WiFi power saving.\r\n"
+        "  toggle_time               - Toggles in-game time freeze (volatile).\r\n"
+        "  trigger_star              - Triggers a shooting star (night only).\r\n"
+        "  reset {tama|settings|all} - Resets Tama stats, WiFi settings, or all.\r\n"
+        "  get_stats                 - Displays current game stats.\r\n"
+        "  add_points {amount}       - Adds points to the tama.\r\n"
+        "  set_bg_seed {number}      - Sets the procedural background seed.\r\n"
+        "  get_weather               - Shows current weather composition and info.\r\n"
+        "  set_weather {type} [dur]  - Sets weather (none,sunny,cloudy,rainy,storm) [opt. duration mins].\r\n"
+    );
+    _context.serialForwarder->print(
+        "  add_effect {fog|aurora|windy} - Adds a compatible secondary weather effect.\r\n"
+        "  set_wind {factor}         - Sets wind factor (e.g., -1.5, 0.8, 0.0).\r\n"
+        "  spawn_birds [count]       - Spawns a number of birds (default 3).\r\n"
+        "  set_sickness {type} [dur] - Sets sickness (none,cold,hot,diarrhea,headache) [opt. duration hours].\r\n"
+        "  set_fatigue {0-100}       - Sets current fatigue level.\r\n"
+        "  force_sleep [minutes]     - Forces deep sleep. Opt. sets virtual sleep duration.\r\n"
+        "  set_prequel_stage {stage} - Sets prequel stage (NONE, LANG_SEL, S1, S2, S3, S4, FINISHED or 0-6).\r\n"
+        "  dialog_show {message}     - Shows a permanent message in active scene's dialog.\r\n"
+        "  dialog_temp {ms} {msg}    - Shows a temporary message in active scene's dialog.\r\n"
+        "  anim_snooze               - Triggers the Snooze animation (if MainScene active).\r\n"
+        "  anim_lean                 - Triggers the Lean animation (if MainScene active).\r\n"
+        "  anim_fly                  - Triggers a dynamic flying animation (if MainScene active).\r\n"
+        "  list_scenes               - Lists available scene names.\r\n"
+        "  set_scene <name>          - Sets the current scene by its registered name.\r\n"
+        "  reboot                    - Reboots the device.\r\n"
+    );
+    _context.serialForwarder->print(
+        "\r\nDebugging Commands:\r\n"
+        "  debug_status              - Shows current debug configuration.\r\n"
+        "  debug_enable <feature>    - Enables debugging for a specific feature.\r\n"
+        "  debug_disable <feature>   - Disables debugging for a specific feature.\r\n"
+        "  debug_enable_all          - Enables all debugging features.\r\n"
+        "  debug_disable_all         - Disables all debugging features.\r\n"
+    );
 }
 
 void SerialCommandHandler::printSystemInfo() {
     _context.serialForwarder->println("\r\n--- System Information ---");
-    _context.serialForwarder->printf("Heap Free: %u bytes\r\n", esp_get_free_heap_size());
-    _context.serialForwarder->printf("Heap Min Free: %u bytes\r\n", esp_get_minimum_free_heap_size());
+    _context.serialForwarder->printf("Heap Free: %lu bytes\r\n", static_cast<unsigned long>(esp_get_free_heap_size()));
+    _context.serialForwarder->printf("Heap Min Free: %lu bytes\r\n", static_cast<unsigned long>(esp_get_minimum_free_heap_size()));
     _context.serialForwarder->printf("Heap Largest Free Block: %u bytes\r\n", heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
     _context.serialForwarder->printf("Serial (UART0) Baud Rate: %lu\r\n", Serial.baudRate());
     _context.serialForwarder->printf("Serial (UART0) TX Buffer Free: %d bytes\r\n", Serial.availableForWrite());
@@ -685,8 +766,13 @@ void SerialCommandHandler::printSystemInfo() {
         default: _context.serialForwarder->println("Unknown"); break;
     }
     if (WiFi.status() == WL_CONNECTED) {
-        _context.serialForwarder->printf("  SSID: %s\r\n", WiFi.SSID().c_str());
-        _context.serialForwarder->printf("  IP: %s\r\n", WiFi.localIP().toString().c_str());
+        wifi_config_t conf{};
+        const char* ssidStr = (esp_wifi_get_config(WIFI_IF_STA, &conf) == ESP_OK)
+            ? reinterpret_cast<const char*>(conf.sta.ssid)
+            : _context.wifiManager->getSSID();
+        IPAddress ip = WiFi.localIP();
+        _context.serialForwarder->printf("  SSID: %s\r\n", ssidStr);
+        _context.serialForwarder->printf("  IP: %u.%u.%u.%u\r\n", ip[0], ip[1], ip[2], ip[3]);
         _context.serialForwarder->printf("  RSSI: %d dBm\r\n", WiFi.RSSI());
         _context.serialForwarder->printf("  Sleep: %s\r\n", WiFi.getSleep() ? "Enabled" : "Disabled");
     } else {
@@ -698,14 +784,9 @@ void SerialCommandHandler::printSystemInfo() {
     
     if (_context.sceneManager) {
         Scene* currentScene = _context.sceneManager->getCurrentScene();
-        String currentSceneNameStrString = _context.sceneManager->getCurrentSceneName();
-        std::string_view currentSceneNameStr(currentSceneNameStrString.c_str());
-        if (currentScene) {
-             char sceneNameBuf[32];
-             size_t copyLen = std::min(currentSceneNameStr.size(), sizeof(sceneNameBuf) - 1);
-             memcpy(sceneNameBuf, currentSceneNameStr.data(), copyLen);
-             sceneNameBuf[copyLen] = '\0';
-             _context.serialForwarder->printf("Current Scene: %s\r\n", sceneNameBuf);
+        const char* currentSceneName = _context.sceneManager->getCurrentSceneName();
+        if (currentScene && currentSceneName) {
+             _context.serialForwarder->printf("Current Scene: %s\r\n", currentSceneName);
        } else {
             _context.serialForwarder->println("Current Scene: None (SceneManager active but no scene set)");
         }
@@ -727,9 +808,7 @@ void SerialCommandHandler::setScene(std::string_view sceneName) {
     if (!_context.sceneManager) { _context.serialForwarder->println("Error: SceneManager not ready to set scene."); return; }
     
     char nameBuf[32];
-    size_t copyLen = std::min(sceneName.size(), sizeof(nameBuf) - 1);
-    memcpy(nameBuf, sceneName.data(), copyLen);
-    nameBuf[copyLen] = '\0';
+    GameMath::copyStringView(sceneName, nameBuf, sizeof(nameBuf));
 
     if (_context.sceneManager->getFactoryByName(nameBuf)) {
         _context.sceneManager->requestSetCurrentScene(nameBuf); // Use the new method
@@ -738,42 +817,39 @@ void SerialCommandHandler::setScene(std::string_view sceneName) {
     }
 }
 
+template <typename TableT, typename OutT>
+static bool lookupEnumValue(std::string_view s, const TableT& table, OutT& out) {
+    for (const auto& entry : table) {
+        if (GameMath::iequals(s, entry.name)) {
+            out = entry.value;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool SerialCommandHandler::stringToWeatherType(std::string_view s, WeatherType& outType) {
-    struct WeatherLookup { const char* name; WeatherType type; };
+    struct WeatherLookup { const char* name; WeatherType value; };
     static constexpr auto weatherMap = std::to_array<WeatherLookup>({
         {"none", WeatherType::NONE}, {"sunny", WeatherType::SUNNY}, {"cloudy", WeatherType::CLOUDY},
         {"rainy", WeatherType::RAINY}, {"heavy_rain", WeatherType::HEAVY_RAIN}, {"heavyrain", WeatherType::HEAVY_RAIN},
         {"heavy", WeatherType::HEAVY_RAIN}, {"snowy", WeatherType::SNOWY}, {"heavy_snow", WeatherType::HEAVY_SNOW},
         {"heavysnow", WeatherType::HEAVY_SNOW}, {"storm", WeatherType::STORM}, {"rainbow", WeatherType::RAINBOW}
     });
-    
-    for (const auto& entry : weatherMap) {
-        if (iequals(s, entry.name)) {
-            outType = entry.type;
-            return true;
-        }
-    }
-    return false;
+    return lookupEnumValue(s, weatherMap, outType);
 }
 
 bool SerialCommandHandler::stringToSickness(std::string_view s, Sickness& outType) {
-    struct SicknessLookup { const char* name; Sickness type; };
+    struct SicknessLookup { const char* name; Sickness value; };
     static constexpr auto sicknessMap = std::to_array<SicknessLookup>({
         {"none", Sickness::NONE}, {"cold", Sickness::COLD}, {"hot", Sickness::HOT},
         {"diarrhea", Sickness::DIARRHEA}, {"vomit", Sickness::VOMIT}, {"headache", Sickness::HEADACHE}
     });
-
-    for (const auto& entry : sicknessMap) {
-        if (iequals(s, entry.name)) {
-            outType = entry.type;
-            return true;
-        }
-    }
-    return false;
+    return lookupEnumValue(s, sicknessMap, outType);
 }
 
 bool SerialCommandHandler::stringToPrequelStage(std::string_view s, PrequelStage& outStage) {
-    struct StageLookup { const char* name; PrequelStage stage; };
+    struct StageLookup { const char* name; PrequelStage value; };
     static constexpr auto stageMap = std::to_array<StageLookup>({
         {"NONE", PrequelStage::NONE}, {"0", PrequelStage::NONE},
         {"LANGUAGE_SELECTED", PrequelStage::LANGUAGE_SELECTED}, {"LANG_SEL", PrequelStage::LANGUAGE_SELECTED}, {"LANG", PrequelStage::LANGUAGE_SELECTED}, {"1", PrequelStage::LANGUAGE_SELECTED},
@@ -783,12 +859,5 @@ bool SerialCommandHandler::stringToPrequelStage(std::string_view s, PrequelStage
         {"STAGE_4_SHELLWEAVE_COMPLETE", PrequelStage::STAGE_4_SHELLWEAVE_COMPLETE}, {"S4_SHELLWEAVE", PrequelStage::STAGE_4_SHELLWEAVE_COMPLETE}, {"S4", PrequelStage::STAGE_4_SHELLWEAVE_COMPLETE}, {"5", PrequelStage::STAGE_4_SHELLWEAVE_COMPLETE},
         {"PREQUEL_FINISHED", PrequelStage::PREQUEL_FINISHED}, {"FINISHED", PrequelStage::PREQUEL_FINISHED}, {"FIN", PrequelStage::PREQUEL_FINISHED}, {"6", PrequelStage::PREQUEL_FINISHED}
     });
-
-    for (const auto& entry : stageMap) {
-        if (iequals(s, entry.name)) {
-            outStage = entry.stage;
-            return true;
-        }
-    }
-    return false;
+    return lookupEnumValue(s, stageMap, outStage);
 }

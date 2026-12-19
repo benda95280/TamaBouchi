@@ -14,7 +14,6 @@ EffectsTestScene::EffectsTestScene() :
     _isFadeInNext(false),
     _animTime(0)
 {
-    _autoCreateDialog = false;
     managesOwnDrawing = false; // We use standard drawing system
     debugPrint(DebugFeature::SCENES, "EffectsTestScene constructed.");
 }
@@ -57,8 +56,8 @@ void EffectsTestScene::onSceneUpdate(unsigned long deltaTime) {
     }
 
     if (getParticleSystem()) {
-        // Delta time in seconds
-        getParticleSystem()->update(millis(), static_cast<float>(deltaTime) / 1000.0f);
+        // ParticleSystem::update expects deltaTime in milliseconds
+        getParticleSystem()->update(millis(), static_cast<float>(deltaTime));
     }
 }
 
@@ -77,9 +76,9 @@ void EffectsTestScene::onSceneDraw(Renderer& renderer) {
     u8g2->setDrawColor(1);
 
     // --- Elegant Sine-Wave Terrain at Bottom ---
+    const float timeF = static_cast<float>(_animTime) * 0.002f;
     for (int x = 0; x < SCREEN_WIDTH; x += 4) {
         float fx = static_cast<float>(x);
-        float timeF = static_cast<float>(_animTime) * 0.002f;
         int y = 52 + static_cast<int>(6.0f * sinf(fx * 0.04f + timeF));
         u8g2->drawLine(rOffsetX + x, rOffsetY + y, rOffsetX + x, rOffsetY + 63);
     }
@@ -89,11 +88,13 @@ void EffectsTestScene::onSceneDraw(Renderer& renderer) {
     float cx = 100.0f;
     float cy = 26.0f;
     float r = 10.0f;
+    float cosAngle = cosf(angle);
+    float sinAngle = sinf(angle);
 
-    float x1 = cx + r * cosf(angle);
-    float y1 = cy + r * sinf(angle) * 0.4f;
-    float x2 = cx - r * cosf(angle);
-    float y2 = cy - r * sinf(angle) * 0.4f;
+    float x1 = cx + r * cosAngle;
+    float y1 = cy + r * sinAngle * 0.4f;
+    float x2 = cx - r * cosAngle;
+    float y2 = cy - r * sinAngle * 0.4f;
     float x3 = cx;
     float y3 = cy - 8.0f;
     float x4 = cx;

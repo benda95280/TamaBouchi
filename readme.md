@@ -9,8 +9,8 @@ A modern Tamagotchi-like game for ESP32 microcontrollers using monochrome OLED d
 1. **PlatformIO IDE** (VS Code extension recommended)
    - Install from: https://platformio.org/install/ide?install=vscode
    
-2. **ESP32-S3 Development Board**
-   - Recommended: ESP32-S3-DevKitC or similar
+2. **ESP32 Development Board**
+   - Recommended: uPesy ESP32 Wroom DevKit (ESP32-D0WD-V3) or similar
    - Display: SSD1306 128x64 OLED (I2C)
 
 3. **Hardware Connections**
@@ -27,11 +27,14 @@ A modern Tamagotchi-like game for ESP32 microcontrollers using monochrome OLED d
    - Wake button → GPIO 0 (BOOT button)
    ```
 
-### Build, Test & Upload
+### Build, Test & Static Analysis
 
 ```bash
-# Build the project
+# Build the project (runs with strict warnings enabled for src/ via build_src_flags)
 pio run
+
+# Run static analysis on src/ (optional, slower)
+pio check -f "+<src/*>" --skip-packages
 
 # Run unit tests (requires connected hardware)
 pio test
@@ -43,27 +46,9 @@ pio run --target upload
 pio device monitor
 ```
 
-### CI Validation
-
-This project uses GitHub Actions for continuous integration:
-- **Build validation**: Automatically builds on push/PR to main/master
-- **Test execution**: Runs hardware tests on connected devices
-- **Workflow file**: `.github/workflows/ci.yml`
-
-To run CI locally:
-```bash
-# Build only
-pio run
-
-# Run tests (requires hardware)
-pio test
-```
-
-**Note**: Tests require the physical ESP32 hardware to be connected. The CI workflow handles this automatically on GitHub Actions runners.
-
 ### First Boot
 
-1. Upload firmware to ESP32-S3
+1. Upload firmware to ESP32
 2. Device will boot and show language selection (Prequel sequence)
 3. Follow the on-screen prompts to set up your virtual pet
 4. Use buttons or WebSerial interface to interact
@@ -137,7 +122,7 @@ The game uses EDGE (ESP32 Display Game Engine) for scene management and renderin
 ## Configuration
 
 ### WiFi Settings
-Edit `src/Main.cpp` lines 103-104:
+Edit `src/Main.cpp` lines 97-98:
 ```cpp
 const char *WIFI_SSID = "your_SSID";
 const char *WIFI_PASSWORD = "your_PASSWORD";
@@ -150,14 +135,14 @@ Edit `src/GlobalMappings.h` for display constants:
 - `SCREEN_BUFFER_SIZE`: 1024 bytes
 
 ### Game Settings
-- `TICK_SPEED`: 30 Hz (line 124 in Main.cpp)
-- `INACTIVITY_TIMEOUT_MILLIS`: 2 minutes (line 131)
+- `TICK_SPEED`: 30 Hz (line 144 in Main.cpp)
+- `INACTIVITY_TIMEOUT_MILLIS`: 2 minutes (line 150)
 
 ## Debugging
 
 ### Serial Monitor
 ```bash
-pio device monitor --baud 921600
+pio device monitor --baud 460800
 ```
 
 ### WebSerial Interface
@@ -182,12 +167,12 @@ build_flags =
 ## Hardware Requirements
 
 ### Minimum Setup
-- ESP32-S3 development board
+- ESP32 development board (WROOM, 4MB Flash)
 - SSD1306 128x64 OLED display
 - 3 buttons (optional, can use WebSerial)
 
 ### Recommended Setup
-- ESP32-S3-DevKitC-1 N8R8
+- uPesy ESP32 Wroom DevKit (ESP32-D0WD-V3)
 - SSD1306 OLED display
 - 3 tactile buttons
 - Breadboard and jumper wires
@@ -275,7 +260,7 @@ build_flags =
 - GitHub Issues
 
 ### Hardware References
-- [ESP32-S3 Datasheet](https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf)
+- [ESP32 Datasheet](https://www.espressif.com/sites/default/files/documentation/esp32_datasheet_en.pdf)
 - [SSD1306 OLED Datasheet](https://cdn-shop.adafruit.com/datasheets/SSD1306.pdf)
 
 ## License

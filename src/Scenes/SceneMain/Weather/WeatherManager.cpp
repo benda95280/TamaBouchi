@@ -34,26 +34,25 @@ static const size_t weatherDefinitionCount = sizeof(weatherDefinitions) / sizeof
 
 WeatherManager::WeatherManager(GameContext& context) :
     _context(context),
+    _sharedCloudRenderer(),
     _noneEffect(context),
     _sunnyEffect(context),
-    _cloudyEffect(context),
     _precipitationEffect(context, PrecipitationEffect::getConfigForType(WeatherType::RAINY)),
-    _rainbowEffect(context),
-    _stormEffect(context),
     _windyEffect(context),
-    _fogEffect(context),
     _auroraEffect(context),
     _birdManager(),
+    _currentWeatherStartTime(0),
+    _currentWeatherDuration(0),
     _rainIntensityState(RainIntensityState::NONE),
     _actualWindFactor(0.0f),
     _startWindFactor(0.0f),
     _targetWindFactor(0.0f),
     _windChangeStartTime(0),
-    _nextWindTargetTime(0),
-    _currentWeatherStartTime(0),
-    _currentWeatherDuration(0),
-    _defaultFont(FONT_MEDIUM)
+    _nextWindTargetTime(0)
 {
+    if (_context.renderer && _context.display) {
+        _sharedCloudRenderer.init(*_context.renderer, *_context.display, &_context.rng);
+    }
     if (_context.renderer) {
         _birdManager.init(*_context.renderer, &_context.rng);
     }
@@ -65,6 +64,8 @@ void WeatherManager::clearEffects() {
     _birdManager.clearAllBirds();
 
     _activeEffectCount = 0;
+    _primaryComplexEffect.emplace<std::monostate>();
+    _fogEffect.reset();
 
     _actualWindFactor = 0.0f;
     _targetWindFactor = 0.0f;
@@ -78,6 +79,8 @@ WeatherManager::~WeatherManager() {
 
 void WeatherManager::updateWeatherComposition(WeatherType primaryType) {
     _activeEffectCount = 0;
+    _primaryComplexEffect.emplace<std::monostate>();
+    _fogEffect.reset();
     debugPrintf(DebugFeature::WEATHER, "Updating weather composition. Primary: %s\r\n", weatherTypeToString(primaryType));
 
     auto addEffect = [&](WeatherEffectBase* effect) {
@@ -91,7 +94,7 @@ void WeatherManager::updateWeatherComposition(WeatherType primaryType) {
         case WeatherType::SUNNY:
             addEffect(&_sunnyEffect); break;
         case WeatherType::CLOUDY:
-            addEffect(&_cloudyEffect); break;
+            addEffect(&_primaryComplexEffect.emplace<CloudyWeatherEffect>(_context, _sharedCloudRenderer)); break;
         case WeatherType::RAINY:
         case WeatherType::HEAVY_RAIN:
         case WeatherType::SNOWY:
@@ -100,18 +103,17 @@ void WeatherManager::updateWeatherComposition(WeatherType primaryType) {
             addEffect(&_precipitationEffect);
             break;
         case WeatherType::RAINBOW:
-            addEffect(&_rainbowEffect); break;
+            addEffect(&_primaryComplexEffect.emplace<RainbowWeatherEffect>(_context, _sharedCloudRenderer)); break;
+        case WeatherType::STORM:
+            debugPrint(DebugFeature::WEATHER, "  Storm detected: adding HeavyRain, Windy, and Storm(Lightning) effects.");
+            _precipitationEffect.configure(WeatherType::HEAVY_RAIN);
+            addEffect(&_precipitationEffect);
+            addEffect(&_windyEffect);
+            addEffect(&_primaryComplexEffect.emplace<StormWeatherEffect>(_context));
+            break;
         case WeatherType::NONE:
         default:
             addEffect(&_noneEffect); break;
-    }
-
-    if (primaryType == WeatherType::STORM) {
-        debugPrint(DebugFeature::WEATHER, "  Storm detected: adding HeavyRain, Windy, and Storm(Lightning) effects.");
-        _precipitationEffect.configure(WeatherType::HEAVY_RAIN);
-        addEffect(&_precipitationEffect);
-        addEffect(&_windyEffect);
-        addEffect(&_stormEffect);
     }
 
     bool hasWind = false;
@@ -130,7 +132,8 @@ void WeatherManager::updateWeatherComposition(WeatherType primaryType) {
     if (primaryType == WeatherType::CLOUDY || primaryType == WeatherType::RAINY) {
         if (_context.rng.next(100) < 20) {
             debugPrint(DebugFeature::WEATHER, "  Adding secondary FOG effect to composition.");
-            addEffect(&_fogEffect);
+            _fogEffect = std::make_unique<FogWeatherEffect>(_context);
+            addEffect(_fogEffect.get());
         }
     }
 
@@ -172,7 +175,6 @@ void WeatherManager::init() {
         return;
     }
     unsigned long currentTime = millis();
-    _lastStatImpactTime = currentTime;
     _nextWindTargetTime = currentTime + _context.rng.next(WIND_TARGET_INTERVAL_MS/2, WIND_TARGET_INTERVAL_MS);
 
     _birdManager.init(currentTime);
@@ -214,7 +216,7 @@ void WeatherManager::init() {
          _windChangeStartTime = currentTime;
          for(uint8_t i = 0; i < _activeEffectCount; ++i) { _activeEffectPtrs[i]->setWindFactor(_actualWindFactor); }
          _birdManager.setWindFactor(_actualWindFactor);
-         debugPrintf(DebugFeature::WEATHER, "WeatherManager: Initial storm wind factor: %.1f\r\n", _actualWindFactor);
+         debugPrintf(DebugFeature::WEATHER, "WeatherManager: Initial storm wind factor: %.1f\r\n", static_cast<double>(_actualWindFactor));
      } else {
          _actualWindFactor = 0.0f;
          _targetWindFactor = 0.0f;
@@ -277,11 +279,19 @@ uint8_t WeatherManager::getIntensityAdjustedDensity() const {
     return d;
 }
 
+namespace {
+    inline constexpr bool isPrecipitationWeather(WeatherType t) {
+        return t == WeatherType::RAINY || t == WeatherType::HEAVY_RAIN ||
+               t == WeatherType::STORM || t == WeatherType::SNOWY ||
+               t == WeatherType::HEAVY_SNOW;
+    }
+}
+
 void WeatherManager::updateWeatherState(unsigned long currentTime) {
     if (!_context.gameStats) return;
     WeatherType t = _context.gameStats->currentWeather;
 
-    if(t != WeatherType::RAINY && t != WeatherType::HEAVY_RAIN && t != WeatherType::STORM && t != WeatherType::SNOWY && t != WeatherType::HEAVY_SNOW && t != WeatherType::SUNNY) {
+    if (!isPrecipitationWeather(t) && t != WeatherType::SUNNY) {
         _rainIntensityState = RainIntensityState::NONE;
         _isFadingOut = false;
         return;
@@ -307,8 +317,8 @@ void WeatherManager::updateWeatherState(unsigned long currentTime) {
     if (_rainIntensityState == RainIntensityState::ENDING && previousState != RainIntensityState::ENDING) {
         _pendingNextWeatherType = peekNextWeatherType();
 
-        bool currentHasParticles = (t == WeatherType::RAINY || t == WeatherType::HEAVY_RAIN || t == WeatherType::STORM || t == WeatherType::SNOWY || t == WeatherType::HEAVY_SNOW);
-        bool nextHasParticles = (_pendingNextWeatherType == WeatherType::RAINY || _pendingNextWeatherType == WeatherType::HEAVY_RAIN || _pendingNextWeatherType == WeatherType::STORM || _pendingNextWeatherType == WeatherType::SNOWY || _pendingNextWeatherType == WeatherType::HEAVY_SNOW);
+        bool currentHasParticles = isPrecipitationWeather(t);
+        bool nextHasParticles = isPrecipitationWeather(_pendingNextWeatherType);
 
         bool currentIsSunny = (t == WeatherType::SUNNY);
         bool nextIsSunny = (_pendingNextWeatherType == WeatherType::SUNNY);
@@ -334,7 +344,7 @@ void WeatherManager::updateWind(unsigned long currentTime) {
         _targetWindFactor = (float)_context.rng.next(-20, 21) / 10.0f;
         _windChangeStartTime = currentTime;
         _nextWindTargetTime = currentTime + _context.rng.next(WIND_TARGET_INTERVAL_MS / 2, WIND_TARGET_INTERVAL_MS);
-        if (fabsf(prevTarget - _targetWindFactor) > 0.05f) debugPrintf(DebugFeature::WEATHER, "Wind: New target %.1f\r\n", _targetWindFactor);
+        if (fabsf(prevTarget - _targetWindFactor) > 0.05f) debugPrintf(DebugFeature::WEATHER, "Wind: New target %.1f\r\n", static_cast<double>(_targetWindFactor));
     }
 
     if (fabsf(_actualWindFactor - _targetWindFactor) > 0.01f) {
@@ -346,7 +356,7 @@ void WeatherManager::updateWind(unsigned long currentTime) {
 
         if (progress >= 1.0f) {
             _actualWindFactor = _targetWindFactor;
-            if (fabsf(_startWindFactor - _targetWindFactor) >= 0.05f) debugPrintf(DebugFeature::WEATHER, "Wind: Reached target %.1f\r\n", _targetWindFactor);
+            if (fabsf(_startWindFactor - _targetWindFactor) >= 0.05f) debugPrintf(DebugFeature::WEATHER, "Wind: Reached target %.1f\r\n", static_cast<double>(_targetWindFactor));
         }
     }
 }
@@ -355,12 +365,12 @@ void WeatherManager::updateParticleDensity(unsigned long currentTime) {
     WeatherType t = _context.gameStats->currentWeather;
 
     uint8_t baseDensity = 0;
-    if (t == WeatherType::RAINY || t == WeatherType::HEAVY_RAIN || t == WeatherType::STORM || t == WeatherType::SNOWY || t == WeatherType::HEAVY_SNOW) {
+    if (isPrecipitationWeather(t)) {
         baseDensity = PrecipitationEffect::getConfigForType(t).maxParticles;
     }
 
     if (_isFadingOut) {
-        long timeUntilEnd = _context.gameStats->nextWeatherChangeTime - currentTime;
+        long timeUntilEnd = static_cast<long>(_context.gameStats->nextWeatherChangeTime - currentTime);
         timeUntilEnd = std::max(0L, timeUntilEnd);
         float fadeProgress = 1.0f - ((float)timeUntilEnd / (float)FADEOUT_DURATION_MS);
         fadeProgress = std::min(1.0f, std::max(0.0f, fadeProgress));
@@ -415,7 +425,7 @@ void WeatherManager::selectNextWeather(unsigned long currentTime) {
     } else {
         _targetWindFactor = (float)_context.rng.next(-8, 9) / 10.0f;
     }
-    debugPrintf(DebugFeature::WEATHER, "Wind target set to %.2f on weather change.\r\n", _targetWindFactor);
+    debugPrintf(DebugFeature::WEATHER, "Wind target set to %.2f on weather change.\r\n", static_cast<double>(_targetWindFactor));
 
     updateWeatherComposition(_pendingNextWeatherType);
 
@@ -456,19 +466,18 @@ void WeatherManager::forceWind(float windFactor) {
     _targetWindFactor = windFactor;
     _windChangeStartTime = millis();
     _nextWindTargetTime = _windChangeStartTime + WIND_TRANSITION_DURATION_MS;
-    debugPrintf(DebugFeature::WEATHER, "Wind manually forced to %.2f", windFactor);
+    debugPrintf(DebugFeature::WEATHER, "Wind manually forced to %.2f", static_cast<double>(windFactor));
 }
 
 void WeatherManager::forceAddSecondaryEffect(std::string_view effectName) {
+    char effectBuf[32];
+    GameMath::copyStringView(effectName, effectBuf, sizeof(effectBuf));
+
     WeatherType effectTypeToAdd;
     if (iequals(effectName, "fog")) effectTypeToAdd = WeatherType::FOG;
     else if (iequals(effectName, "aurora")) effectTypeToAdd = WeatherType::AURORA;
     else if (iequals(effectName, "windy")) effectTypeToAdd = WeatherType::WINDY;
     else {
-        char effectBuf[32];
-        size_t copyLen = std::min(effectName.size(), sizeof(effectBuf) - 1);
-        memcpy(effectBuf, effectName.data(), copyLen);
-        effectBuf[copyLen] = '\0';
         debugPrintf(DebugFeature::WEATHER, "Unknown effect to add: %s\r\n", effectBuf);
         return;
     }
@@ -482,27 +491,22 @@ void WeatherManager::forceAddSecondaryEffect(std::string_view effectName) {
     }
 
     if (alreadyExists) {
-        char effectBuf[32];
-        size_t copyLen = std::min(effectName.size(), sizeof(effectBuf) - 1);
-        memcpy(effectBuf, effectName.data(), copyLen);
-        effectBuf[copyLen] = '\0';
         debugPrintf(DebugFeature::WEATHER, "Effect %s already active.\r\n", effectBuf);
         return;
     }
 
     WeatherEffectBase* newEffect = nullptr;
     switch (effectTypeToAdd) {
-        case WeatherType::FOG:    _fogEffect.reset(); newEffect = &_fogEffect; break;
+        case WeatherType::FOG:
+            _fogEffect = std::make_unique<FogWeatherEffect>(_context);
+            newEffect = _fogEffect.get();
+            break;
         case WeatherType::AURORA: _auroraEffect.reset(); newEffect = &_auroraEffect; break;
         case WeatherType::WINDY:  _windyEffect.reset(); newEffect = &_windyEffect; break;
         default: break;
     }
 
     if (newEffect) {
-        char effectBuf[32];
-        size_t copyLen = std::min(effectName.size(), sizeof(effectBuf) - 1);
-        memcpy(effectBuf, effectName.data(), copyLen);
-        effectBuf[copyLen] = '\0';
         debugPrintf(DebugFeature::WEATHER, "Forcing add of secondary effect: %s\r\n", effectBuf);
         newEffect->init(millis());
         newEffect->setWindFactor(_actualWindFactor);
@@ -532,19 +536,21 @@ void WeatherManager::getActiveEffectsString(char* buffer, size_t size) const {
     size_t currentPos = 0;
     for (uint8_t i = 0; i < _activeEffectCount; ++i) {
         if (i > 0) {
-            const char* separator = ", ";
-            size_t sepLen = strlen(separator);
+            static constexpr char separator[] = ", ";
+            static constexpr size_t sepLen = sizeof(separator) - 1;
             if (currentPos + sepLen < size) {
-                strcat(buffer + currentPos, separator);
+                memcpy(buffer + currentPos, separator, sepLen);
                 currentPos += sepLen;
+                buffer[currentPos] = '\0';
             } else break;
         }
         
         const char* name = weatherTypeToString(_activeEffectPtrs[i]->getType());
         size_t nameLen = strlen(name);
         if (currentPos + nameLen < size) {
-            strcat(buffer + currentPos, name);
+            memcpy(buffer + currentPos, name, nameLen);
             currentPos += nameLen;
+            buffer[currentPos] = '\0';
         } else break;
     }
 }

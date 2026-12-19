@@ -9,6 +9,8 @@
 #include "../../DebugUtils.h"
 #include "../../Helper/Geometry.h"
 #include "../../Helper/TrigUtils.h"
+#include "../../Helper/CircleLUT.h"
+#include "../../Helper/FastDraw.h"
 #include "../../Transitions/PageFlipTransition.h"
 #include <U8g2lib.h>
 #include <cmath>
@@ -65,7 +67,6 @@ static const unsigned char icon_cross_12x12[] PROGMEM = {
 // ============================================================================
 
 StatsScene::StatsScene() {
-    _autoCreateDialog = false;
     debugPrint(DebugFeature::SCENES, "StatsScene (Steampunk 2.0) created.");
 }
 
@@ -100,7 +101,8 @@ void StatsScene::onSceneUpdate(unsigned long deltaTime) {
 
     // Animate page slide offset towards 0
     if (_transitionOffsetX != 0.0f) {
-        _transitionOffsetX += (0.0f - _transitionOffsetX) * (deltaTime / 1000.0f) * 12.0f;
+        float damp = std::min(1.0f, (deltaTime / 1000.0f) * 12.0f);
+        _transitionOffsetX += (0.0f - _transitionOffsetX) * damp;
         if (fabsf(_transitionOffsetX) < 1.0f) _transitionOffsetX = 0.0f;
     }
 }
@@ -142,6 +144,7 @@ void StatsScene::onSceneDraw(Renderer& renderer) {
     }
 
     drawPaginationDots(renderer);
+    u8g2_ptr->setFontPosBaseline();
 }
 
 void StatsScene::drawPage(Renderer& renderer, GameStats* gs, int pageIndex, int offsetX) {
@@ -187,12 +190,23 @@ void StatsScene::drawRotatingGear(int cx, int cy, float angle) {
     int w = u8g2_ptr->getDisplayWidth();
     int h = u8g2_ptr->getDisplayHeight();
 
+    constexpr float COS60 = 0.5f;
+    constexpr float SIN60 = 0.86602540f;
+    float c = TrigUtils::fastCos(angle);
+    float s = TrigUtils::fastSin(angle);
+    float rIn = static_cast<float>(radius);
+    float rOut = static_cast<float>(radius + 2);
+
     for (int i = 0; i < 6; i++) {
-        float toothAngle = angle + (i * (PI_F / 3.0f));
-        int x1 = cx + TrigUtils::fastCos(toothAngle) * radius;
-        int y1 = cy + TrigUtils::fastSin(toothAngle) * radius;
-        int x2 = cx + TrigUtils::fastCos(toothAngle) * (radius + 2);
-        int y2 = cy + TrigUtils::fastSin(toothAngle) * (radius + 2);
+        int x1 = cx + static_cast<int>(c * rIn);
+        int y1 = cy + static_cast<int>(s * rIn);
+        int x2 = cx + static_cast<int>(c * rOut);
+        int y2 = cy + static_cast<int>(s * rOut);
+
+        float nc = c * COS60 - s * SIN60;
+        float ns = s * COS60 + c * SIN60;
+        c = nc;
+        s = ns;
         
         int cx1 = x1, cy1 = y1, cx2 = x2, cy2 = y2;
         // Clip to avoid vertical overflow artifacts
@@ -213,31 +227,106 @@ void StatsScene::drawRotatingGear(int cx, int cy, float angle) {
     u8g2_ptr->setDrawColor(1);
 }
 
-void StatsScene::drawCircularGauge(int cx, int cy, int radius, int value, int maxVal, const unsigned char* icon) {
-    // 1. Procedural Dashed Outer Track
-    int outerRadius = radius + 3;
-    for (int i = 0; i < 12; i++) {
-        float a = (i / 12.0f) * 2 * PI_F + (_gearRotationAngle * 0.2f);
-        int x = cx + TrigUtils::fastCos(a) * outerRadius;
-        int y = cy + TrigUtils::fastSin(a) * outerRadius;
-        u8g2_ptr->drawPixel(x, y);
+namespace {
+    inline int floorDivPos(int num, int den) {
+        return (num >= 0) ? (num / den) : -((-num + den - 1) / den);
     }
 
-    // 2. Thick Solid Arc for Value (Safe Pixel Approach)
-    // Avoids U8g2 drawLine bug which causes random vertical artifact lines!
-    if (value > 0) {
-        float fillRatio = (float)value / (float)maxVal;
-        if (fillRatio > 1.0f) fillRatio = 1.0f;
-        
-        float startAngle = -PI_F / 2.0f; // 12 o'clock
-        float endAngle = startAngle + (fillRatio * 2.0f * PI_F);
+    inline int ceilDivPos(int num, int den) {
+        return (num >= 0) ? ((num + den - 1) / den) : -((-num) / den);
+    }
 
-        float step = 1.0f / (float)radius;
-        for (float a = startAngle; a <= endAngle; a += step) {
-            float c = TrigUtils::fastCos(a);
-            float s = TrigUtils::fastSin(a);
-            u8g2_ptr->drawLine(cx + c * (radius - 2), cy + s * (radius - 2),
-                               cx + c * radius,       cy + s * radius);
+    inline void emitGaugeSpanClipped(int cx, int y, int spanL, int spanR,
+                                     int dy, bool full, bool gtHalf, int32_t qx, int32_t qy) {
+        if (spanL > spanR) return;
+        if (full) {
+            FastDraw::drawHLine(cx + spanL, y, (spanR - spanL) + 1, DrawMode::Solid);
+            return;
+        }
+
+        auto clipHalfPlane2 = [&](int l, int r) {
+            if (l > r) return;
+            const int32_t rhs = static_cast<int32_t>(dy) * qx;
+            if (qy > 0) {
+                const int minX = ceilDivPos(rhs, qy);
+                if (minX > l) l = minX;
+            } else if (qy < 0) {
+                const int maxX = floorDivPos(-rhs, -qy);
+                if (maxX < r) r = maxX;
+            } else if (rhs > 0) {
+                return;
+            }
+            if (l <= r) {
+                FastDraw::drawHLine(cx + l, y, (r - l) + 1, DrawMode::Solid);
+            }
+        };
+
+        if (!gtHalf) {
+            clipHalfPlane2(std::max(spanL, 0), spanR);
+        } else {
+            const int posL = std::max(spanL, 0);
+            if (posL <= spanR) {
+                FastDraw::drawHLine(cx + posL, y, (spanR - posL) + 1, DrawMode::Solid);
+            }
+            clipHalfPlane2(spanL, std::min(spanR, -1));
+        }
+    }
+}
+
+void StatsScene::drawCircularGauge(int cx, int cy, int radius, int value, int maxVal, const unsigned char* icon) {
+    FastDraw::init(u8g2_ptr);
+
+    // 1. Procedural Dashed Outer Track (12 dots via 30-degree incremental rotation: 2 trig calls total)
+    const int outerRadius = radius + 3;
+    constexpr float COS30 = 0.86602540f;
+    constexpr float SIN30 = 0.5f;
+    float trackC = TrigUtils::fastCos(_gearRotationAngle * 0.2f);
+    float trackS = TrigUtils::fastSin(_gearRotationAngle * 0.2f);
+    const float fOuterR = static_cast<float>(outerRadius);
+    for (int i = 0; i < 12; ++i) {
+        FastDraw::drawPixel(cx + static_cast<int>(trackC * fOuterR),
+                            cy + static_cast<int>(trackS * fOuterR), DrawMode::Solid);
+        const float nextC = trackC * COS30 - trackS * SIN30;
+        const float nextS = trackS * COS30 + trackC * SIN30;
+        trackC = nextC;
+        trackS = nextS;
+    }
+
+    // 2. Thick Solid Arc via CircleLUT Annulus Spans + Q14 Half-Plane Wedge Clip
+    if (value > 0 && maxVal > 0 && radius > 2) {
+        float fillRatio = static_cast<float>(value) / static_cast<float>(maxVal);
+        if (fillRatio > 1.0f) fillRatio = 1.0f;
+
+        constexpr int32_t Q14_ONE = 16384;
+        const bool full = (fillRatio >= 1.0f);
+        const bool gtHalf = (fillRatio > 0.5f);
+        int32_t qx = 0;
+        int32_t qy = 0;
+        if (!full) {
+            const float endAngle = -HALF_PI_F + (fillRatio * TWO_PI_F);
+            qx = static_cast<int32_t>(TrigUtils::fastCos(endAngle) * static_cast<float>(Q14_ONE));
+            qy = static_cast<int32_t>(TrigUtils::fastSin(endAngle) * static_cast<float>(Q14_ONE));
+        }
+
+        const int rHole = radius - 3;
+        const int fbH = FastDraw::getHeight();
+        const bool useLut = (radius <= 16);
+        for (int dy = -radius; dy <= radius; ++dy) {
+            const int drawY = cy + dy;
+            if (drawY < 0 || drawY >= fbH) continue;
+
+            const int wOut = useLut
+                ? CIRCLE_WIDTHS.widths[radius][dy + radius]
+                : static_cast<int>(TrigUtils::fastSqrt(static_cast<float>(radius * radius - dy * dy)));
+            if (abs(dy) > rHole) {
+                emitGaugeSpanClipped(cx, drawY, -wOut, wOut, dy, full, gtHalf, qx, qy);
+            } else {
+                const int wHole = useLut
+                    ? CIRCLE_WIDTHS.widths[rHole][dy + rHole]
+                    : static_cast<int>(TrigUtils::fastSqrt(static_cast<float>(rHole * rHole - dy * dy)));
+                emitGaugeSpanClipped(cx, drawY, -wOut, -wHole - 1, dy, full, gtHalf, qx, qy);
+                emitGaugeSpanClipped(cx, drawY, wHole + 1, wOut, dy, full, gtHalf, qx, qy);
+            }
         }
     }
 
@@ -251,11 +340,25 @@ void StatsScene::drawCircularGauge(int cx, int cy, int radius, int value, int ma
         u8g2_ptr->setBitmapMode(0);
     }
 
-    // 5. Draw numeric percentage below
-    char pctBuf[8];
-    snprintf(pctBuf, sizeof(pctBuf), "%d%%", (value * 100) / maxVal);
+    // 5. Draw numeric percentage below (fast integer conversion, no snprintf overhead)
+    const int pct = (maxVal > 0) ? ((value * 100) / maxVal) : 0;
+    char tmp[12];
+    size_t n = 0;
+    const bool neg = (pct < 0);
+    unsigned int u = neg ? static_cast<unsigned int>(-pct) : static_cast<unsigned int>(pct);
+    do {
+        tmp[n++] = static_cast<char>('0' + (u % 10u));
+        u /= 10u;
+    } while (u > 0u);
+    char pctBuf[14];
+    size_t pos = 0;
+    if (neg) pctBuf[pos++] = '-';
+    while (n > 0) pctBuf[pos++] = tmp[--n];
+    pctBuf[pos++] = '%';
+    pctBuf[pos] = '\0';
+
     u8g2_ptr->setFont(FONT_SMALL);
-    int txtW = u8g2_ptr->getStrWidth(pctBuf);
+    const int txtW = u8g2_ptr->getStrWidth(pctBuf);
     u8g2_ptr->drawStr(cx - (txtW / 2), cy + radius + 5, pctBuf); // Offset adjusted for setFontPosTop
 }
 
@@ -301,11 +404,11 @@ void StatsScene::drawPage0(Renderer& renderer, GameStats* gs, int offsetX) {
     int gaugeRadius = h / 5;
 
     // Vitals: Health & Fatigue (Energy)
-    drawCircularGauge(rX + w / 4, gaugeY, gaugeRadius, gs->health, 100, icon_heart_12x12);
+    drawCircularGauge(rX + w / 4, gaugeY, gaugeRadius, gs->health, GameStats::STAT_MAX_GENERAL, icon_heart_12x12);
     
-    // Fatigue is 0 (Good) to 100 (Tired). Gauge shows "Energy" (100 - Fatigue)
-    int energy = 100 - gs->fatigue;
-    drawCircularGauge(rX + (w * 3) / 4, gaugeY, gaugeRadius, energy, 100, icon_energy_12x12);
+    // Fatigue is 0 (Good) to STAT_MAX_GENERAL (Tired). Gauge shows "Energy" (max - Fatigue)
+    int energy = GameStats::STAT_MAX_GENERAL - gs->fatigue;
+    drawCircularGauge(rX + (w * 3) / 4, gaugeY, gaugeRadius, energy, GameStats::STAT_MAX_GENERAL, icon_energy_12x12);
 }
 
 void StatsScene::drawPage1(Renderer& renderer, GameStats* gs, int offsetX) {
@@ -315,11 +418,11 @@ void StatsScene::drawPage1(Renderer& renderer, GameStats* gs, int offsetX) {
 
     // Maintenance: Hunger & Cleanliness
     bool canHunger = _gameContext->characterManager && _gameContext->characterManager->currentLevelCanBeHungry();
-    int hungerDisplay = canHunger ? (100 - gs->hunger) : 100; 
-    drawCircularGauge(rX + w / 4, rY + 28, 12, hungerDisplay, 100, icon_food_12x12);
+    int hungerDisplay = canHunger ? (GameStats::STAT_MAX_GENERAL - gs->hunger) : GameStats::STAT_MAX_GENERAL; 
+    drawCircularGauge(rX + w / 4, rY + 28, 12, hungerDisplay, GameStats::STAT_MAX_GENERAL, icon_food_12x12);
 
-    int cleanDisplay = 100 - gs->getModifiedDirty(); 
-    drawCircularGauge(rX + (w * 3) / 4, rY + 28, 12, cleanDisplay, 100, icon_clean_12x12);
+    int cleanDisplay = GameStats::STAT_MAX_GENERAL - gs->getModifiedDirty(); 
+    drawCircularGauge(rX + (w * 3) / 4, rY + 28, 12, cleanDisplay, GameStats::STAT_MAX_GENERAL, icon_clean_12x12);
 }
 
 void StatsScene::drawPage2(Renderer& renderer, GameStats* gs, int offsetX) {
@@ -328,14 +431,15 @@ void StatsScene::drawPage2(Renderer& renderer, GameStats* gs, int offsetX) {
     int w = renderer.getWidth();
     
     // Data: Age, Weight, Sickness, Poop count
-    char ageBuf[10]; snprintf(ageBuf, sizeof(ageBuf), "%u", gs->age);
+    char ageBuf[10]; snprintf(ageBuf, sizeof(ageBuf), "%lu", static_cast<unsigned long>(gs->age));
     // Uses the new Measuring Ruler icon for Age
     drawTextStat(rX + 10, rY + 16, "Age:", ageBuf, icon_ruler_12x12); 
     
     // Mass format handling (g or kg)
     char weightBuf[16]; 
     if (gs->weight >= 1000) {
-        snprintf(weightBuf, sizeof(weightBuf), "%.1f kg", gs->weight / 1000.0f);
+        uint16_t tenths = static_cast<uint16_t>((gs->weight + 50u) / 100u);
+        snprintf(weightBuf, sizeof(weightBuf), "%u.%u kg", static_cast<unsigned>(tenths / 10u), static_cast<unsigned>(tenths % 10u));
     } else {
         snprintf(weightBuf, sizeof(weightBuf), "%u g", gs->weight);
     }
@@ -345,13 +449,15 @@ void StatsScene::drawPage2(Renderer& renderer, GameStats* gs, int offsetX) {
     u8g2_ptr->drawHLine(rX + 10, rY + 34, w - 20);
 
     // Uses Medical Cross instead of Heart
-    const char* sickStr = (_gameContext->characterManager->isSicknessAvailable(gs->sickness)) ? gs->getSicknessString() : "Fine";
+    const char* sickStr = (_gameContext->characterManager && _gameContext->characterManager->isSicknessAvailable(gs->sickness))
+        ? gs->getSicknessString()
+        : loc(StringKey::STAT_FINE);
     drawTextStat(rX + 10, rY + 42, "Med:", sickStr, icon_cross_12x12);
 
     bool canPoop = _gameContext->characterManager && _gameContext->characterManager->currentLevelCanPoop();
     char poopBuf[10]; 
     if (canPoop) snprintf(poopBuf, sizeof(poopBuf), "%u/3", gs->poopCount);
-    else snprintf(poopBuf, sizeof(poopBuf), "N/A");
+    else snprintf(poopBuf, sizeof(poopBuf), "%s", loc(StringKey::STAT_NA));
     
     // Uses the new Poop Swirl icon
     drawTextStat(rX + w / 2, rY + 42, "Dirt:", poopBuf, icon_poop_12x12);

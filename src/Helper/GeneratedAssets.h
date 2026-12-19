@@ -1,4 +1,4 @@
-﻿#ifndef GENERATED_ASSETS_H
+#ifndef GENERATED_ASSETS_H
 #define GENERATED_ASSETS_H
 
 #include <pgmspace.h>

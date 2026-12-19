@@ -44,7 +44,6 @@ struct SimpleButton {
 
     bool justPressed() const { return stableState && !prevStableState; }
     bool justReleased() const { return !stableState && prevStableState; }
-    bool isHeld() const { return stableState; }
     bool isLongPress(unsigned long now) const {
         return stableState && !clickFired && (now - pressStartTime) >= LONG_PRESS_MS;
     }

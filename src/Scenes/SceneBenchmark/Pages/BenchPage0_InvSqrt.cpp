@@ -57,24 +57,10 @@ float BenchPage0_InvSqrt::invSqrt_LibgccFMA(float x) {
 
 void BenchPage0_InvSqrt::run(const BenchmarkTestData& data) {
     auto runScalar = [&](int idx, const char* name, float (*func)(float)) {
-        volatile float sink = 0.0f;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += func(data.testInputs[i & (BenchmarkTestData::TEST_SAMPLES - 1)]);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diffCycles = esp_cpu_get_cycle_count() - startCycles;
-        int64_t endUs = esp_timer_get_time();
-
-        _results[idx] = {
-            .name = name,
-            .totalUs = static_cast<uint32_t>(endUs - startUs),
-            .avgCycles = static_cast<float>(diffCycles) / static_cast<float>(BenchmarkTestData::BENCH_ITERATIONS),
-            .speedupVsBase = 1.0f
-        };
+        _results[idx] = runBenchmark<float>(name, BenchmarkTestData::BENCH_ITERATIONS,
+                                            static_cast<float>(BenchmarkTestData::BENCH_ITERATIONS), 0.0f, [&](int i) {
+            return func(data.testInputs[i & (BenchmarkTestData::TEST_SAMPLES - 1)]);
+        });
     };
 
     runScalar(0, "Carmack (Q3)", invSqrt_Carmack);
@@ -83,8 +69,5 @@ void BenchPage0_InvSqrt::run(const BenchmarkTestData& data) {
     runScalar(3, "rsqrt0 + 1NR", invSqrt_XtensaNativeNR);
     runScalar(4, "Libgcc FMA",   invSqrt_LibgccFMA);
 
-    float baseCycles = _results[1].avgCycles;
-    for (auto& r : _results) {
-        r.speedupVsBase = (r.avgCycles > 0.0f) ? (baseCycles / r.avgCycles) : 1.0f;
-    }
+    benchComputeSpeedups(_results, 1);
 }

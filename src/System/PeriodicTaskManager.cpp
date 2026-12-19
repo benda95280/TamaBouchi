@@ -3,7 +3,6 @@
 #include "character/CharacterManager.h"
 #include "SerialForwarder.h"
 #include "Helper/EffectsManager.h"
-#include "Helper/FastRNG.h"
 #include <algorithm> 
 #include "../System/GameContext.h" // <<< NEW INCLUDE
 
@@ -28,7 +27,6 @@ void PeriodicTaskManager::update(unsigned long currentTime, unsigned long lastAc
         return;
     }
     GameStats* gameStats = _context.gameStats;
-    CharacterManager* characterManager = _context.characterManager;
 
 
     unsigned long elapsedMin = currentTime - _lastMinuteCheckTime;
@@ -71,26 +69,19 @@ void PeriodicTaskManager::update(unsigned long currentTime, unsigned long lastAc
         bool sicknessCleared = gameStats->updateSickness(currentTime);
         if (sicknessCleared) {
             debugPrint(DebugFeature::TASK,"PeriodicTask: Sickness duration ended.");
-            gameStats->save(); 
         }
         if (!gameStats->isSick()) {
-            checkAndApplySickness(currentTime); 
+            checkAndApplySickness();
         }
     }
 
     // --- Shooting Star Automation ---
-    unsigned long activeRuntime = gameStats->getActiveRuntimeMs();
-    float timeOfDay = (float)(activeRuntime % GAME_DAY_DURATION_MS) / (float)GAME_DAY_DURATION_MS;
+    float timeOfDay = gameStats->getTimeOfDayFraction();
     uint32_t currentDay = gameStats->getInGameDays();
 
     if (currentDay != _lastShootingStarDay) {
         _lastShootingStarDay = currentDay;
         _shootingStarFiredToday = false;
-        
-        // Determine the target day of the week for a shooting star once per day
-        uint32_t weeklySeed = gameStats->backgroundSeed + ((currentDay / 7) * 777);
-        FastRNG localRng(weeklySeed); 
-        _targetDayOfWeek = localRng.next(0, 7);
     }
 
     // Check if it's night time (before dawn or after dusk)
@@ -106,12 +97,11 @@ void PeriodicTaskManager::update(unsigned long currentTime, unsigned long lastAc
     }
 }
 
-void PeriodicTaskManager::checkAndApplySickness(unsigned long currentTime) {
+void PeriodicTaskManager::checkAndApplySickness() {
     if (!_context.gameStats || !_context.characterManager || _context.gameStats->isSick()) { // Access via context
         return;
     }
     GameStats* gameStats = _context.gameStats;
-    CharacterManager* characterManager = _context.characterManager;
 
     int baseChance = 2; 
     int probability = baseChance;
@@ -141,7 +131,6 @@ void PeriodicTaskManager::checkAndApplySickness(unsigned long currentTime) {
         unsigned long durationMillis = durationHours * 60 * 60 * 1000UL;
 
         gameStats->setSickness(newSickness, durationMillis);
-        gameStats->save(); 
         debugPrintf(DebugFeature::TASK,"PeriodicTask: !!! Became Sick: %s (%d) for %lu hours !!!\r\n", gameStats->getSicknessString(), (int)newSickness, durationHours);
     }
 }

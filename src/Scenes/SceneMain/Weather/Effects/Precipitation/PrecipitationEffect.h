@@ -35,7 +35,6 @@ private:
     struct Particle {
         float x, y;
         float speed;
-        bool active;
     };
 
     PrecipitationConfig _config;

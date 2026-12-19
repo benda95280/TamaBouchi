@@ -48,18 +48,4 @@
         } \
     } while(0)
 
-/**
- * Check if a pointer was successfully allocated after using new (nothrow).
- * Use this when you need custom error handling instead of automatic restart.
- * 
- * Usage:
- *   optional_ptr = new (std::nothrow) OptionalFeature();
- *   if (CHECK_ALLOC(optional_ptr)) {
- *       // Use optional_ptr
- *   } else {
- *       HANDLE_ERROR(DebugFeature::SYSTEM, "Optional feature unavailable", ErrorSeverity::DEGRADED);
- *   }
- */
-#define CHECK_ALLOC(ptr) ((ptr) != nullptr)
-
 #endif // SAFE_ALLOCATION_H

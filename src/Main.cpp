@@ -26,19 +26,21 @@
 #include "Scenes/Games/GameScene.h"
 #include "Scenes/Games/FlappyTuck/FlappyTuckScene.h"
 #include "Scenes/ScenePlayMenu/PlayMenuScene.h"
-#include "Scenes/SceneEffectsTest/EffectsTestScene.h"
 #include "Scenes/Prequel/_0LanguageSelectScene.h"
 #include "Scenes/Prequel/_1AwakeningSparkScene.h"
 #include "Scenes/Prequel/_2CellularConglomerationScene.h"
 #include "Scenes/Prequel/_3JourneyWithinScene.h"
 #include "Scenes/Prequel/_4ShellWeavingScene.h"
 
-// Test
+#ifdef DEBUG_ENABLED
+#include "Scenes/SceneEffectsTest/EffectsTestScene.h"
 #include "Scenes/SceneBenchmark/BenchmarkScene.h"
+#endif
 
 
 #include "DialogBox/DialogBox.h"
 #include "Helper/EffectsManager.h"
+#include "Helper/DrawColorGuard.h"
 #include "Helper/FastDraw.h"
 #include "ParticleSystem.h"
 #include "System/DeepSleepController.h"
@@ -53,7 +55,6 @@
 #include "WiFiManager.h"
 #include <WiFi.h>
 #include "SerialCommandHandler.h"
-#include "SimpleButton.h"
 #include "MycilaWebSerial.h"
 #include <SerialForwarder.h>
 #include "U8g2WebStreamer.h"
@@ -64,6 +65,7 @@
 #include "System/ErrorHandler.h"
 #include "System/SafeAllocation.h"
 #include "System/HeapMonitor.h"
+#include "System/TcpShellServer.h"
 #include "CommandQueue.h"
 // Global language setting
 Language currentLanguage = Language::ENGLISH;
@@ -82,6 +84,7 @@ WebSerial *webSerial_ptr = nullptr;
 SerialForwarder *forwardedSerial_ptr = nullptr;
 EDGE *engine = nullptr;
 U8g2WebStreamer* screenStreamer_ptr = nullptr;
+static TcpShellServer tcpShellServer;
 
 const gpio_num_t VIRTUAL_BTN_OK = GPIO_NUM_0;
 const gpio_num_t VIRTUAL_BTN_LEFT = (gpio_num_t)1;
@@ -93,7 +96,7 @@ const gpio_num_t PHYSICAL_DOWN_BUTTON_PIN = (gpio_num_t)35;
 
 const char *WIFI_SSID = "testSSID";
 const char *WIFI_PASSWORD = "testPW";
-const char *OTA_PASSWORD = ""; // Set your OTA password here. Use "" or nullptr for no password.
+const char *OTA_PASSWORD = ""; // Set your OTA password here (HTTP user: "admin"). Use "" or nullptr for no password.
 
 #define I2C_SDA 5
 #define I2C_SCL 4
@@ -107,12 +110,40 @@ static uint8_t displayBackBuffer[SCREEN_BUFFER_SIZE];
 // [OPTIMIZED] Lock-free SPSC command queue for WebSerial
 static CommandQueue webSerialCommandQueue;
 
-unsigned long loopCounter = 0;
-unsigned long startTime = 0;
+// Lock-free SPSC queue for WebViewer virtual button events (Core 0 AsyncTCP -> Core 1 loopTask)
+struct WebButtonQueue {
+    struct Event {
+        EDGE_Button button;
+        EDGE_Event eventType;
+    };
+    static constexpr uint8_t CAPACITY = 16;
+    static constexpr uint8_t MASK = CAPACITY - 1;
+    std::array<Event, CAPACITY> items{};
+    std::atomic<uint8_t> head{0};
+    std::atomic<uint8_t> tail{0};
+
+    bool tryPush(EDGE_Button btn, EDGE_Event evt) {
+        uint8_t h = head.load(std::memory_order_relaxed);
+        uint8_t next = (h + 1u) & MASK;
+        if (next == tail.load(std::memory_order_acquire)) return false;
+        items[h] = {btn, evt};
+        head.store(next, std::memory_order_release);
+        return true;
+    }
+
+    bool tryPop(Event& out) {
+        uint8_t t = tail.load(std::memory_order_relaxed);
+        if (t == head.load(std::memory_order_acquire)) return false;
+        out = items[t];
+        tail.store((t + 1u) & MASK, std::memory_order_release);
+        return true;
+    }
+};
+static WebButtonQueue webButtonQueue;
+
 const int TICK_SPEED = 30;
 const unsigned long TICK_INTERVAL_MICROS = 1000000 / TICK_SPEED;
 unsigned long previousTickTime = 0;
-unsigned long tickCounter = 0;
 unsigned long lastActivityTime = 0;
 
 const unsigned long ONE_MINUTE_MILLIS = 60000UL;
@@ -133,7 +164,7 @@ void updateLastActivityTime()
 }
 
 template <typename T>
-Scene* createSceneFactory(GameContext& context, void* configData) {
+Scene* createSceneFactory(GameContext& context, void* /*configData*/) {
     T* scene = new (std::nothrow) T();
     if (scene) scene->init(context);
     return scene;
@@ -168,8 +199,8 @@ void setup()
     Serial.println("\n================================================");
     Serial.println("Starting TamaBouchi - DIAG VERSION 3!");
     Serial.println("================================================\n");
-    Serial.printf("Free heap : %u\n", ESP.getFreeHeap());
-    Serial.printf("Free min heap : %u\n", ESP.getMinFreeHeap());
+    Serial.printf("Free heap : %lu\n", static_cast<unsigned long>(ESP.getFreeHeap()));
+    Serial.printf("Free min heap : %lu\n", static_cast<unsigned long>(ESP.getMinFreeHeap()));
 
     setCpuFrequencyMhz(80);
 
@@ -268,7 +299,7 @@ void setup()
     screenStreamer_ptr->addButton(1, "OK", "ArrowDown");
     screenStreamer_ptr->addButton(2, "Right", "ArrowRight");
 
-    // Map the library's generic button events to TamaBouchi's hardware event loop
+    // Enqueue WebViewer button events lock-free from Core 0 AsyncTCP for Core 1 loopTask
     screenStreamer_ptr->onInput([](uint8_t btnId, WebButtonEvent eventType) {
         EDGE_Button engineButton;
         if (btnId == 0) engineButton = EDGE_Button::LEFT;
@@ -283,10 +314,7 @@ void setup()
         else if (eventType == WebButtonEvent::LONG_PRESS) engineEvent = EDGE_Event::LONG_PRESS;
         else return;
 
-        if (gameContext.inputManager) {
-            gameContext.inputManager->processButtonEvent(engineButton, engineEvent);
-        }
-        updateLastActivityTime();
+        webButtonQueue.tryPush(engineButton, engineEvent);
     });
     
     screenStreamer_ptr->init();
@@ -367,16 +395,18 @@ void setup()
     gameContext.sceneManager->registerScene("ACTIONS", [&](void* data) { return createSceneFactory<SceneAction>(gameContext, data); });
     gameContext.sceneManager->registerScene("SLEEPING", [&](void* data) { return createSceneFactory<SleepingScene>(gameContext, data); });
     gameContext.sceneManager->registerScene("PLAY_MENU", [&](void* data) { return createSceneFactory<PlayMenuScene>(gameContext, data); });
-    gameContext.sceneManager->registerScene("EFFECTS_TEST", [&](void* data) { return createSceneFactory<EffectsTestScene>(gameContext, data); });
     gameContext.sceneManager->registerScene("LANGUAGE_SELECT_PREQUEL", [&](void* data) { return createSceneFactory<_0LanguageSelectScene>(gameContext, data); });
     gameContext.sceneManager->registerScene("PREQUEL_STAGE_1", [&](void* data) { return createSceneFactory<_1AwakeningSparkScene>(gameContext, data); });
     gameContext.sceneManager->registerScene("PREQUEL_STAGE_2", [&](void* data) { return createSceneFactory<_2CellularConglomerationScene>(gameContext, data); });
     gameContext.sceneManager->registerScene("PREQUEL_STAGE_3", [&](void* data) { return createSceneFactory<_3JourneyWithinScene>(gameContext, data); });
     gameContext.sceneManager->registerScene("PREQUEL_STAGE_4", [&](void* data) { return createSceneFactory<_4ShellWeavingScene>(gameContext, data); });
 
+#ifdef DEBUG_ENABLED
+    gameContext.sceneManager->registerScene("EFFECTS_TEST", [&](void* data) { return createSceneFactory<EffectsTestScene>(gameContext, data); });
     gameContext.sceneManager->registerScene("BENCHMARK", [&](void* data) { 
         return createSceneFactory<BenchmarkScene>(gameContext, data); 
     });
+#endif
 
     // [FIX] Pass nullptr to requestSetCurrentScene to avoid stack-allocated dangling pointer issues.
     // BootScene now fetches wake-up info directly from the global context.
@@ -385,6 +415,7 @@ void setup()
 
     debugPrint_P(DebugFeature::SYSTEM, PSTR("Display and Engine setup completed."));
     gameContext.wifiManager->init(WIFI_SSID, WIFI_PASSWORD, server_ptr, u8g2, OTA_PASSWORD, gameContext.gameStats);
+    tcpShellServer.begin(server_ptr, forwardedSerial_ptr, gameContext.commandHandler);
     server_ptr->begin();
     debugPrint_P(DebugFeature::WIFI_MANAGER, PSTR("WiFi Manager initialized and HTTP server started for OTA."));
     debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing WebSerial OnMessage..."));
@@ -406,7 +437,8 @@ void setup()
     webSerial_ptr->onClientState([&](size_t count) {
         if (forwardedSerial_ptr) {
             forwardedSerial_ptr->updateClientCount((int)count);
-            Serial.printf("[System] WebSerial Client Update: %d active connection(s).\n", count); 
+            forwardedSerial_ptr->printf("[System] WebSerial Client Update: %u active connection(s).\r\n",
+                                        static_cast<unsigned>(count));
         }
     });
 
@@ -422,7 +454,6 @@ void setup()
     HeapDiagnostics::logHeapStats("End of Setup");
     HeapMonitor::logHeap("End of Setup");
     HeapMonitor::checkHeapStatus();
-    startTime = millis();
     previousTickTime = micros();
 }
 
@@ -472,16 +503,18 @@ void loop()
 
     gameContext.gameStats->processPendingUpdates();
 
-    if (gameContext.hardwareInputController) {
-        gameContext.hardwareInputController->update(currentMillis);
+    gameContext.hardwareInputController->update(currentMillis);
+    {
+        WebButtonQueue::Event webBtn{};
+        while (webButtonQueue.tryPop(webBtn)) {
+            gameContext.inputManager->processButtonEvent(webBtn.button, webBtn.eventType);
+            updateLastActivityTime();
+        }
     }
 
     gameContext.wifiManager->handleOTA();
 
     if (gameContext.wifiManager->isOTAInProgress()) {
-        if (gameContext.serialForwarder) {
-            gameContext.serialForwarder->flushWebSerial(); 
-        }
         vTaskDelay(pdMS_TO_TICKS(100)); 
         return;
     }
@@ -503,6 +536,7 @@ void loop()
 
 
     gameContext.commandHandler->handleSerialInput();
+    tcpShellServer.update();
 
     // [OPTIMIZED] Process queued WebSerial commands using lock-free ring buffer
     {
@@ -513,10 +547,7 @@ void loop()
         while (processedCount < MAX_COMMANDS_PER_FRAME && 
                webSerialCommandQueue.tryPop(cmdBuffer, sizeof(cmdBuffer)))
         {
-            if (gameContext.commandHandler)
-            {
-                gameContext.commandHandler->processSerialCommand(cmdBuffer);
-            }
+            gameContext.commandHandler->processSerialCommand(cmdBuffer);
             processedCount++;
         }
     }
@@ -524,18 +555,12 @@ void loop()
     // [HEAP MONITORING] Frequency conditional on DEBUG_ENABLED
     // Debug builds: Check every 1s for responsive debugging
     // Release builds: Check every 5s to reduce CPU overhead (~2-5% savings)
+    static uint32_t cachedFreeHeap = ESP.getFreeHeap();
     {
-        static uint32_t cachedFreeHeap = 0;
-        static unsigned long lastHeapCheckTime = 0;
+        static unsigned long lastHeapCheckTime = currentMillis;
         static bool lastWasCritical = false;
 
-        #ifdef DEBUG_ENABLED
-            constexpr unsigned long HEAP_CHECK_INTERVAL_MS = 1000;  // 1s in debug
-        #else
-            constexpr unsigned long HEAP_CHECK_INTERVAL_MS = HeapMonitor::THROTTLED_CHECK_INTERVAL_MS;  // 5s in release
-        #endif
-
-        if (currentMillis - lastHeapCheckTime >= HEAP_CHECK_INTERVAL_MS) {
+        if (currentMillis - lastHeapCheckTime >= HeapMonitor::THROTTLED_CHECK_INTERVAL_MS) {
             lastHeapCheckTime = currentMillis;
             cachedFreeHeap = ESP.getFreeHeap();
         }
@@ -566,6 +591,9 @@ void loop()
     if (currentMillis - lastActivityTime > INACTIVITY_TIMEOUT_MILLIS)
     {
         debugPrintf_P(DebugFeature::SLEEP_CONTROLLER, PSTR("Inactivity timeout (%lu ms). Going to sleep.\r\n"), INACTIVITY_TIMEOUT_MILLIS);
+        if (gameContext.gameStats && gameContext.gameStats->isDirty()) {
+            gameContext.gameStats->save();
+        }
         gameContext.deepSleepController->goToSleep(false);
     }
 
@@ -590,28 +618,19 @@ void loop()
         {
             engine->update(TICK_INTERVAL_MICROS / 1000);
         }
-        tickCounter += ticksToProcess;
 
-        // Monitor heap after engine update (scene transitions happen here)
-        // Debug: every 1s for responsive debugging
-        // Release: every 5s to reduce CPU overhead
+        // Monitor heap delta after engine update using cached sample (avoids duplicate ESP.getFreeHeap() call)
         static uint32_t lastEngineUpdateHeap = 0;
         static unsigned long lastEngineHeapSample = 0;
-        #ifdef DEBUG_ENABLED
-            constexpr unsigned long ENGINE_HEAP_CHECK_INTERVAL_MS = 1000;  // 1s in debug
-        #else
-            constexpr unsigned long ENGINE_HEAP_CHECK_INTERVAL_MS = 5000;  // 5s in release
-        #endif
-        if (currentMillis - lastEngineHeapSample >= ENGINE_HEAP_CHECK_INTERVAL_MS) {
-            uint32_t currentHeap = HeapMonitor::getHeap();
+        if (currentMillis - lastEngineHeapSample >= HeapMonitor::THROTTLED_CHECK_INTERVAL_MS) {
             if (lastEngineUpdateHeap > 0) {
-                int32_t delta = (int32_t)currentHeap - (int32_t)lastEngineUpdateHeap;
+                int32_t delta = static_cast<int32_t>(cachedFreeHeap) - static_cast<int32_t>(lastEngineUpdateHeap);
                 if (delta < -1000) {  // Log if more than 1KB change
                     debugPrintf_P(DebugFeature::SYSTEM, PSTR("[Heap] Engine update delta: %+d bytes (before=%u, after=%u)"),
-                               delta, lastEngineUpdateHeap, currentHeap);
+                               delta, lastEngineUpdateHeap, cachedFreeHeap);
                 }
             }
-            lastEngineUpdateHeap = currentHeap;
+            lastEngineUpdateHeap = cachedFreeHeap;
             lastEngineHeapSample = currentMillis;
         }
 
@@ -625,12 +644,11 @@ void loop()
 
         // --- NEW: FPS COUNTER OVERLAY ---
         // Only draw the FPS meter if the current scene is not managing its own drawing (e.g. active GEM menus)
-        if (showDebugFPS && !managesDrawing) {
+        if (showDebugFPS && !managesDrawing && u8g2) {
             static int currentFPS = 0;
             static char fpsBuf[16] = "FPS:?";
             static unsigned long fpsStartTime = 0;
             static int fpsFrameCount = 0;
-            static unsigned long lastFPSDraw = 0;
             
             fpsFrameCount++;
             if (currentMillis - fpsStartTime >= 1000) {
@@ -639,22 +657,18 @@ void loop()
                 fpsFrameCount = 0;
                 fpsStartTime = currentMillis;
             }
-            // Redraw FPS overlay every 500ms to reduce per-frame draw overhead
-            if (u8g2 && (currentMillis - lastFPSDraw >= 500)) {
-                uint8_t origColor = u8g2->getDrawColor();
-                u8g2->setDrawColor(static_cast<uint8_t>(DrawMode::XOR));
-                u8g2->setFont(u8g2_font_4x6_tr);
-                u8g2->drawStr(SCREEN_WIDTH - 28, MENU_TOP_OFFSET, fpsBuf);
-                u8g2->setDrawColor(origColor);
-                lastFPSDraw = currentMillis;
-            }
+            DrawColorGuard colorGuard(u8g2, static_cast<uint8_t>(DrawMode::XOR));
+            u8g2->setFont(u8g2_font_4x6_tr);
+            u8g2->drawStr(SCREEN_WIDTH - 28, MENU_TOP_OFFSET, fpsBuf);
         }
         // --- END FPS COUNTER ---
 
-        // 3. Snapshot the RAM buffer for the WebStreamer (Core 0 safety)
-        if (gameContext.displayMutex) xSemaphoreTake(gameContext.displayMutex, portMAX_DELAY);
-        memcpy(displayBackBuffer, u8g2->getBufferPtr(), SCREEN_BUFFER_SIZE);
-        if (gameContext.displayMutex) xSemaphoreGive(gameContext.displayMutex);
+        // 3. Snapshot the RAM buffer for the WebStreamer (Core 0 safety, bounded timeout)
+        bool tookDisplayMutex = !gameContext.displayMutex || (xSemaphoreTake(gameContext.displayMutex, pdMS_TO_TICKS(50)) == pdTRUE);
+        if (tookDisplayMutex) {
+            memcpy(displayBackBuffer, u8g2->getBufferPtr(), SCREEN_BUFFER_SIZE);
+            if (gameContext.displayMutex) xSemaphoreGive(gameContext.displayMutex);
+        }
 
         // 4. Send RAM buffer over I2C synchronously (if not handled by GEM)
         if (!managesDrawing) {
@@ -668,7 +682,9 @@ void loop()
     }
 
 
-    if (gameContext.periodicTaskManager) {
+    static unsigned long lastPeriodicUpdate = 0;
+    if (gameContext.periodicTaskManager && (currentMillis - lastPeriodicUpdate >= 1000UL)) {
+        lastPeriodicUpdate = currentMillis;
         gameContext.periodicTaskManager->update(currentMillis, lastActivityTime);
     }
     
@@ -697,21 +713,19 @@ void loop()
             debugPrintf_P(DebugFeature::WIFI_MANAGER, PSTR("[WebSerial] Commands dropped: %lu (queue full)\r\n"), dropped);
             webSerialCommandQueue.resetDroppedCount();
         }
-        SystemCleanup::HeapStatus status = SystemCleanup::checkHeapStatus();
-        const char* statusStr = (status == SystemCleanup::HeapStatus::HEALTHY) ? "HEALTHY" :
-                               (status == SystemCleanup::HeapStatus::WARNING) ? "WARNING" : "CRITICAL";
-        
+        // Single heap & largest-block walk shared across heartbeat diagnostics
+        uint32_t hbFreeHeap = ESP.getFreeHeap();
+        uint32_t hbMinHeap = ESP.getMinFreeHeap();
+        size_t hbLargestBlock = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+        const char* statusStr = (hbFreeHeap < SystemCleanup::HEAP_CRITICAL_THRESHOLD) ? "CRITICAL" :
+                                (hbFreeHeap < SystemCleanup::HEAP_WARNING_THRESHOLD) ? "WARNING" : "HEALTHY";
+
         debugPrintf_P(DebugFeature::SYSTEM, PSTR("[Heartbeat] Heap: %u bytes free, min %u bytes, status: %s\r\n"),
-                   ESP.getFreeHeap(), ESP.getMinFreeHeap(), statusStr);
-        
-        // Enhanced heap monitoring with HeapMonitor
-        HeapMonitor::logHeap("Heartbeat");
-        HeapMonitor::logFragmentation();
+                   hbFreeHeap, hbMinHeap, statusStr);
+        HeapMonitor::logFragmentation(hbFreeHeap, hbLargestBlock);
         
         lastHeartbeat = currentMillis;
     }
-
-    gameContext.serialForwarder->flushWebSerial();
 
     // Yield to IDLE task to let WiFi/TCP stack process
     vTaskDelay(pdMS_TO_TICKS(1));
@@ -736,9 +750,12 @@ void drawEmergencyScreen() {
         // Status WiFi
         u8g2->setDrawColor(static_cast<uint8_t>(DrawMode::Solid));
         if (WiFi.status() == WL_CONNECTED) {
+            IPAddress ip = WiFi.localIP();
+            char ipBuf[16];
+            snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
             u8g2->drawStr(5, headerH + fontH + 2, "Status: Connected");
             u8g2->drawStr(5, headerH + (fontH * 2) + 6, "IP:");
-            u8g2->drawStr(25, headerH + (fontH * 2) + 6, WiFi.localIP().toString().c_str());
+            u8g2->drawStr(25, headerH + (fontH * 2) + 6, ipBuf);
             
             // Consigne utilisateur
             u8g2->setFont(FONT_SMALL);

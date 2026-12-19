@@ -73,67 +73,26 @@ void BenchPage8_BitReverse::run(const BenchmarkTestData& data) {
 
     constexpr int SWEEPS = 500; // 500 sweeps * 1024 bytes = 512 KB
 
-    // 1. Flash LUT (BASELINE)
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < SWEEPS; ++i) {
-            flip_FlashLUT(data.curBuffer.data(), outBuf, 1024);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[0] = { "Flash LUT (1B)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (SWEEPS * 1024.0f), 1.0f };
-    }
+    _results[0] = runBenchmarkVoid("Flash LUT (1B)", SWEEPS, SWEEPS * 1024.0f, 0.0f, [&](int) {
+        flip_FlashLUT(data.curBuffer.data(), outBuf, 1024);
+    });
+    _results[1] = runBenchmarkVoid("RAM LUT (1B)", SWEEPS, SWEEPS * 1024.0f, _results[0].avgCycles, [&](int) {
+        flip_RamLUT(data.curBuffer.data(), outBuf, 1024, ramLut);
+    });
 
-    // 2. RAM LUT
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < SWEEPS; ++i) {
-            flip_RamLUT(data.curBuffer.data(), outBuf, 1024, ramLut);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[1] = { "RAM LUT (1B)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (SWEEPS * 1024.0f), _results[0].avgCycles / (static_cast<float>(diff) / (SWEEPS * 1024.0f)) };
-    }
+    const uint32_t* src32 = reinterpret_cast<const uint32_t*>(data.curBuffer.data());
+    uint32_t* dst32 = reinterpret_cast<uint32_t*>(outBuf);
+    _results[2] = runBenchmarkVoid("Parallel 32b", SWEEPS, SWEEPS * 1024.0f, _results[0].avgCycles, [&](int) {
+        flip_Parallel32(src32, dst32, 256);
+    });
 
-    // 3. Parallel 32-bit
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        const uint32_t* src32 = reinterpret_cast<const uint32_t*>(data.curBuffer.data());
-        uint32_t* dst32 = reinterpret_cast<uint32_t*>(outBuf);
-        for (int i = 0; i < SWEEPS; ++i) {
-            flip_Parallel32(src32, dst32, 256);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[2] = { "Parallel 32b", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (SWEEPS * 1024.0f), _results[0].avgCycles / (static_cast<float>(diff) / (SWEEPS * 1024.0f)) };
-    }
+    const uint64_t* src64 = reinterpret_cast<const uint64_t*>(data.curBuffer.data());
+    uint64_t* dst64 = reinterpret_cast<uint64_t*>(outBuf);
+    _results[3] = runBenchmarkVoid("Parallel 64b", SWEEPS, SWEEPS * 1024.0f, _results[0].avgCycles, [&](int) {
+        flip_Parallel64(src64, dst64, 128);
+    });
 
-    // 4. Parallel 64-bit
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        const uint64_t* src64 = reinterpret_cast<const uint64_t*>(data.curBuffer.data());
-        uint64_t* dst64 = reinterpret_cast<uint64_t*>(outBuf);
-        for (int i = 0; i < SWEEPS; ++i) {
-            flip_Parallel64(src64, dst64, 128);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[3] = { "Parallel 64b", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (SWEEPS * 1024.0f), _results[0].avgCycles / (static_cast<float>(diff) / (SWEEPS * 1024.0f)) };
-    }
-
-    // 5. Scalar Bit Shift Loop
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < SWEEPS / 5; ++i) {
-            flip_BitShiftScalar(data.curBuffer.data(), outBuf, 1024);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[4] = { "Scalar Loop", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / ((SWEEPS / 5) * 1024.0f), _results[0].avgCycles / (static_cast<float>(diff) / ((SWEEPS / 5) * 1024.0f)) };
-    }
+    _results[4] = runBenchmarkVoid("Scalar Loop", SWEEPS / 5, (SWEEPS / 5) * 1024.0f, _results[0].avgCycles, [&](int) {
+        flip_BitShiftScalar(data.curBuffer.data(), outBuf, 1024);
+    });
 }

@@ -13,10 +13,10 @@
 #define JOURNEY_WITHIN_SCENE_H
 
 #include "PrequelSceneBase.h"
-#include "FastNoiseLite.h"
 #include "../../Helper/EffectsManager.h"
 #include "../../ParticleSystem.h"
 #include "../../Helper/NoiseCache.h"
+#include "../../GlobalMappings.h"
 #include <memory>
 #include <vector>
 
@@ -52,8 +52,6 @@ public:
     void onSceneUpdate(unsigned long deltaTime) override;
     void onSceneDraw(Renderer& renderer) override;
     void registerSceneInputs() override;
-    
-    void onStageComplete() override;
 
 private:
     // --- Constants ---
@@ -68,7 +66,6 @@ private:
     static constexpr float THICKET_DRAG = 0.88f;
     static constexpr float RAPID_FORCE_MAGNITUDE = 0.3f;
     static constexpr float RAPID_RESIST_FORCE = 0.05f;
-    static constexpr float RAPID_COLLISION_VELOCITY_THRESHOLD = 0.2f;
     static constexpr unsigned long BOOST_DURATION_MS = 350;
     static constexpr unsigned long BOOST_COOLDOWN_MS = 1200;
     static constexpr float BOOST_FORCE_MAGNITUDE = 1.2f;
@@ -87,12 +84,7 @@ private:
     static constexpr float RAPID_NOISE_THRESHOLD = 0.35f;   
 
     // --- State Variables ---
-    FastNoiseLite _zoneNoise;
-    FastNoiseLite _currentNoise;
-    FastNoiseLite _thicketElementNoise;
-    
     // Optimization: Noise maps
-    #include "GlobalMappings.h"
     static constexpr int NOISE_MAP_W = SCREEN_WIDTH / 2;
     static constexpr int NOISE_MAP_H = SCREEN_HEIGHT / 2;
     NoiseCache<NOISE_MAP_W, NOISE_MAP_H> _zoneCache;
@@ -131,7 +123,9 @@ private:
     void updateCurrentRiding(unsigned long currentTime, float dt);
     void updateThicketNavigation(unsigned long currentTime, float dt);
     void updateRapidCurrent(unsigned long currentTime, float dt);
+    void applyCurrentForce(unsigned long currentTime, float forceMagnitude, float graceMultiplier, float timeScale);
     void updateGateQTE(unsigned long currentTime, float dt);
+    void failGateQTE();
     void applyPhysics(float dt);
     void checkZoneTransition();
     void drawPlayer(Renderer &renderer, int rOffsetX, int rOffsetY);

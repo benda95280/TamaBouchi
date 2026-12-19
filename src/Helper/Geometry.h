@@ -2,7 +2,6 @@
 #define GEOMETRY_H
 
 #include <Arduino.h>
-#include <cmath> // <<< NEW INCLUDE for round()
 
 namespace Geometry {
 
@@ -72,26 +71,22 @@ inline bool clipLine(int& x1, int& y1, int& x2, int& y2, int x_min, int y_min, i
     return accept;
 }
 
+struct Rect {
+    float x, y, w, h;
+
+    bool intersects(const Rect& other) const {
+        return (x < other.x + other.w && x + w > other.x && y < other.y + other.h && y + h > other.y);
+    }
+};
+
 /**
  * Axis-Aligned Bounding Box (AABB) overlap check.
  * Checks if rectangle A (ax, ay, aw, ah) overlaps with rectangle B (bx, by, bw, bh).
  */
 inline bool checkAABB(float ax, float ay, float aw, float ah, 
                       float bx, float by, float bw, float bh) {
-    return (ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by);
+    return Rect{ax, ay, aw, ah}.intersects(Rect{bx, by, bw, bh});
 }
-
-struct Rect {
-    float x, y, w, h;
-    
-    bool contains(float px, float py) const {
-        return px >= x && px < x + w && py >= y && py < y + h;
-    }
-
-    bool intersects(const Rect& other) const {
-        return (x < other.x + other.w && x + w > other.x && y < other.y + other.h && y + h > other.y);
-    }
-};
 
 struct Circle {
     float x, y, r;

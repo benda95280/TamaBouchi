@@ -1,4 +1,5 @@
 #include "_3JourneyWithinScene.h"
+#include "FastNoiseLite.h"
 #include "SceneManager.h"
 #include "InputManager.h"
 #include "Renderer.h"
@@ -32,19 +33,7 @@ float normalizeAngleLocal_S3(float angle)
 
 _3JourneyWithinScene::_3JourneyWithinScene()
 {
-    debugPrint(DebugFeature::SCENES, "_3JourneyWithinScene constructor: Initializing noise generators...");
-    _zoneNoise.SetNoiseType(FastNoiseLite::NoiseType_OpenSimplex2S);
-    _zoneNoise.SetFrequency(0.025f);
-    _zoneNoise.SetSeed(esp_random());
-    _currentNoise.SetNoiseType(FastNoiseLite::NoiseType_Perlin);
-    _currentNoise.SetFrequency(0.08f);
-    _currentNoise.SetSeed(esp_random());
-    _thicketElementNoise.SetNoiseType(FastNoiseLite::NoiseType_Cellular);
-    _thicketElementNoise.SetFrequency(0.15f);
-    _thicketElementNoise.SetCellularDistanceFunction(FastNoiseLite::CellularDistanceFunction_Hybrid);
-    _thicketElementNoise.SetCellularReturnType(FastNoiseLite::CellularReturnType_CellValue);
-    _thicketElementNoise.SetSeed(esp_random());
-    debugPrint(DebugFeature::SCENES, "_3JourneyWithinScene constructor DONE");
+    debugPrint(DebugFeature::SCENES, "_3JourneyWithinScene constructor");
 }
 
 _3JourneyWithinScene::~_3JourneyWithinScene()
@@ -71,32 +60,25 @@ void _3JourneyWithinScene::registerSceneInputs()
         if (_currentPhase != JourneyPhase::AT_GATE_QTE) this->handleButton3(millis());
         else this->handleQTEInput(QTEButton::OK); };
 
+    registerDualEvents(EDGE_Button::LEFT, EDGE_Button::UP, {EDGE_Event::PRESS, EDGE_Event::CLICK}, btn1Action, DLG_KEY_UP);
+    registerDualEvents(EDGE_Button::RIGHT, EDGE_Button::DOWN, {EDGE_Event::PRESS, EDGE_Event::CLICK}, btn2Action, DLG_KEY_DOWN);
     for (auto evt : {EDGE_Event::PRESS, EDGE_Event::CLICK}) {
-        registerInput(EDGE_Button::LEFT, evt, btn1Action, DLG_KEY_UP);
-        registerInput(EDGE_Button::UP,   evt, btn1Action, DLG_KEY_UP);
-
-        registerInput(EDGE_Button::RIGHT, evt, btn2Action, DLG_KEY_DOWN);
-        registerInput(EDGE_Button::DOWN,  evt, btn2Action, DLG_KEY_DOWN);
-
         registerInput(EDGE_Button::OK, evt, btn3Action, DLG_KEY_OK);
     }
-    registerInput(EDGE_Button::OK, EDGE_Event::LONG_PRESS,[](){}, DLG_KEY_CANCEL);
+    registerCancelLongPress();
 }
 void _3JourneyWithinScene::onSceneEnter()
 {
     debugPrint(DebugFeature::SCENES, "_3JourneyWithinScene::onEnter");
     _instructionsShown = false;
-    _zoneNoise.SetSeed(esp_random());
-    _currentNoise.SetSeed(esp_random());
-    _thicketElementNoise.SetSeed(esp_random());
-    debugPrint(DebugFeature::SCENES, "  Noise re-seeded.");
 
-    updateNoiseMaps(); // Pre-compute
+    updateNoiseMaps(); // Pre-compute (re-seeded via esp_random())
 
     Renderer &r = *_gameContext->renderer;
     _playerX = r.getWidth() / 2.0f;
     _playerY = r.getHeight() / 2.0f;
-    debugPrintf(DebugFeature::SCENES, "  Player Start: (%.1f, %.1f) in %dx%d space. Renderer: %p\r\n", _playerX, _playerY, r.getWidth(), r.getHeight(), &r);
+    debugPrintf(DebugFeature::SCENES, "  Player Start: (%.1f, %.1f) in %dx%d space. Renderer: %p\r\n",
+                static_cast<double>(_playerX), static_cast<double>(_playerY), r.getWidth(), r.getHeight(), &r);
     _playerAngle = -HALF_PI_F;
     _playerVX = 0.0f;
     _playerVY = 0.0f;
@@ -108,7 +90,9 @@ void _3JourneyWithinScene::onSceneEnter()
     _backgroundScrollX = 0.0f;
     _backgroundScrollY = 0.0f;
     _lastUpdateTime = millis();
-    debugPrintf(DebugFeature::SCENES, "  Initial Noise Offsets: X=%.2f, Y=%.2f. Scroll: X=%.1f, Y=%.1f\r\n", _noiseOffsetX, _noiseOffsetY, _backgroundScrollX, _backgroundScrollY);
+    debugPrintf(DebugFeature::SCENES, "  Initial Noise Offsets: X=%.2f, Y=%.2f. Scroll: X=%.1f, Y=%.1f\r\n",
+                static_cast<double>(_noiseOffsetX), static_cast<double>(_noiseOffsetY),
+                static_cast<double>(_backgroundScrollX), static_cast<double>(_backgroundScrollY));
     _isBoosting = false;
     _boostEndTime = 0;
     _boostCooldownTime = 0;
@@ -118,18 +102,12 @@ void _3JourneyWithinScene::onSceneEnter()
         _gatePassed[i] = false;
     }
     _qteCurrentStep = 0;
-    if (getDialogBox())
-    {
-        getDialogBox()->show();
-        getDialogBox()->addText(loc(StringKey::PREQUEL_STAGE3_TITLE)).addText("\n")
-                    .addText(loc(StringKey::PREQUEL_STAGE3_INST_LINE1)).addText("\n")
-                    .addText(loc(StringKey::PREQUEL_STAGE3_INST_LINE2)).addText("\n")
-                    .addText(loc(StringKey::PREQUEL_STAGE3_INST_LINE3));
-    }
-    else
-    {
-        _instructionsShown = true;
-    }
+    showInstructionLines({
+        StringKey::PREQUEL_STAGE3_TITLE,
+        StringKey::PREQUEL_STAGE3_INST_LINE1,
+        StringKey::PREQUEL_STAGE3_INST_LINE2,
+        StringKey::PREQUEL_STAGE3_INST_LINE3
+    });
     if (getEffectsManager())
     { 
     }
@@ -138,15 +116,34 @@ void _3JourneyWithinScene::onSceneEnter()
     U8G2 *u8g2 = _gameContext->display;
     u8g2->setFont(FONT_SMALL);
     u8g2->setDrawColor(1);
-    u8g2->setFontPosTop();
     debugPrint(DebugFeature::SCENES, "  U8G2 font and color reset in onEnter.");
 }
 
 void _3JourneyWithinScene::updateNoiseMaps() {
     // Map strictly to the Step 4 rendering resolution
-    _zoneCache.precompute(_zoneNoise, 4.0f * 0.015f);
-    _currentCache.precompute(_currentNoise, 4.0f * 0.05f);
-    _thicketCache.precompute(_thicketElementNoise, 4.0f * 0.3f);
+    {
+        FastNoiseLite zoneNoise;
+        zoneNoise.SetNoiseType(FastNoiseLite::NoiseType_OpenSimplex2S);
+        zoneNoise.SetFrequency(0.025f);
+        zoneNoise.SetSeed(esp_random());
+        _zoneCache.precompute(zoneNoise, 4.0f * 0.015f);
+    }
+    {
+        FastNoiseLite currentNoise;
+        currentNoise.SetNoiseType(FastNoiseLite::NoiseType_Perlin);
+        currentNoise.SetFrequency(0.08f);
+        currentNoise.SetSeed(esp_random());
+        _currentCache.precompute(currentNoise, 4.0f * 0.05f);
+    }
+    {
+        FastNoiseLite thicketElementNoise;
+        thicketElementNoise.SetNoiseType(FastNoiseLite::NoiseType_Cellular);
+        thicketElementNoise.SetFrequency(0.15f);
+        thicketElementNoise.SetCellularDistanceFunction(FastNoiseLite::CellularDistanceFunction_Hybrid);
+        thicketElementNoise.SetCellularReturnType(FastNoiseLite::CellularReturnType_CellValue);
+        thicketElementNoise.SetSeed(esp_random());
+        _thicketCache.precompute(thicketElementNoise, 4.0f * 0.3f);
+    }
 }
 
 void _3JourneyWithinScene::onSceneExit()
@@ -289,7 +286,6 @@ void _3JourneyWithinScene::applyPhysics(float dt)
 }
 
 void _3JourneyWithinScene::checkZoneTransition() {
-    Renderer &r = *_gameContext->renderer;
     float scrollFactor = 0.05f;
     
     int shiftX = (int)((_noiseOffsetX - _backgroundScrollX * scrollFactor) / 4.0f);
@@ -311,7 +307,8 @@ void _3JourneyWithinScene::checkZoneTransition() {
     }
     if (newPhase != _currentPhase)
     {
-        debugPrintf(DebugFeature::SCENES, "Phase transition: %d -> %d (Noise: %.2f)\r\n", (int)_currentPhase, (int)newPhase, zoneVal);
+        debugPrintf(DebugFeature::SCENES, "Phase transition: %d -> %d (Noise: %.2f)\r\n",
+                    (int)_currentPhase, (int)newPhase, static_cast<double>(zoneVal));
         JourneyPhase oldPhase = _currentPhase;
         _currentPhase = newPhase;
         _phaseTransitionGraceTime = millis() + PHASE_TRANSITION_GRACE_MS;
@@ -357,18 +354,24 @@ void _3JourneyWithinScene::checkZoneTransition() {
     }
 }
 
-void _3JourneyWithinScene::updateCurrentRiding(unsigned long currentTime, float dt) {
-    float currentForceScale = CALM_FORCE_MAGNITUDE;
-    if (_phaseTransitionGraceTime > 0 && currentTime < _phaseTransitionGraceTime) currentForceScale *= 0.5f;
-    
-    int shiftX = (int)((_noiseOffsetX - _backgroundScrollX * 0.05f) / 4.0f);
-    int shiftY = (int)((_noiseOffsetY - _backgroundScrollY * 0.05f) / 4.0f);
-    int timeShift = (int)(currentTime * 0.002f / 4.0f); 
-    
-    float angle = ((float)_currentCache.get((int)(_playerX / 4) + shiftX + timeShift, (int)(_playerY / 4) + shiftY) / 127.5f - 1.0f) * TWO_PI_F;
+void _3JourneyWithinScene::applyCurrentForce(unsigned long currentTime, float forceMagnitude, float graceMultiplier, float timeScale) {
+    float currentForceScale = forceMagnitude;
+    if (_phaseTransitionGraceTime > 0 && currentTime < _phaseTransitionGraceTime) {
+        currentForceScale *= graceMultiplier;
+    }
+
+    int shiftX = static_cast<int>((_noiseOffsetX - _backgroundScrollX * 0.05f) / 4.0f);
+    int shiftY = static_cast<int>((_noiseOffsetY - _backgroundScrollY * 0.05f) / 4.0f);
+    int timeShift = static_cast<int>(currentTime * timeScale / 4.0f);
+
+    float angle = ((float)_currentCache.get(static_cast<int>(_playerX / 4) + shiftX + timeShift, static_cast<int>(_playerY / 4) + shiftY) / 127.5f - 1.0f) * TWO_PI_F;
 
     _playerVX += TrigUtils::fastCos(angle) * currentForceScale;
     _playerVY += TrigUtils::fastSin(angle) * currentForceScale;
+}
+
+void _3JourneyWithinScene::updateCurrentRiding(unsigned long currentTime, float /*dt*/) {
+    applyCurrentForce(currentTime, CALM_FORCE_MAGNITUDE, 0.5f, 0.002f);
     if (getParticleSystem() && random(100) < 5)
     {
         getParticleSystem()->spawnParticle(_playerX, _playerY, -_playerVX * 0.1f, -_playerVY * 0.1f, 300, '.', FONT_SMALL);
@@ -381,18 +384,8 @@ void _3JourneyWithinScene::updateThicketNavigation(unsigned long currentTime, fl
         getParticleSystem()->spawnParticle(_playerX, _playerY, -_playerVX * 0.2f, -_playerVY * 0.2f, 200, 'o', FONT_SMALL, DrawMode::XOR);
     }
 }
-void _3JourneyWithinScene::updateRapidCurrent(unsigned long currentTime, float dt) {
-    float currentForceScale = RAPID_FORCE_MAGNITUDE;
-    if (_phaseTransitionGraceTime > 0 && currentTime < _phaseTransitionGraceTime) currentForceScale *= 0.3f;
-    
-    int shiftX = (int)((_noiseOffsetX - _backgroundScrollX * 0.05f) / 4.0f);
-    int shiftY = (int)((_noiseOffsetY - _backgroundScrollY * 0.05f) / 4.0f);
-    int timeShift = (int)(currentTime * 0.005f / 4.0f); // Rapids flow faster
-
-    float angle = ((float)_currentCache.get((int)(_playerX / 4) + shiftX + timeShift, (int)(_playerY / 4) + shiftY) / 127.5f - 1.0f) * TWO_PI_F;
-
-    _playerVX += TrigUtils::fastCos(angle) * currentForceScale;
-    _playerVY += TrigUtils::fastSin(angle) * currentForceScale;
+void _3JourneyWithinScene::updateRapidCurrent(unsigned long currentTime, float /*dt*/) {
+    applyCurrentForce(currentTime, RAPID_FORCE_MAGNITUDE, 0.3f, 0.005f);
     // ... remainder untouched
 }
 void _3JourneyWithinScene::triggerGate(int gateIndex, unsigned long currentTime)
@@ -436,27 +429,31 @@ void _3JourneyWithinScene::generateQTESequence()
             _qteSequence[i] = QTEButton::OK;
     }
 }
+void _3JourneyWithinScene::failGateQTE()
+{
+    if (getDialogBox())
+        getDialogBox()->showTemporary(loc(StringKey::PREQUEL_STAGE3_GATE_FAILED), 1500);
+    _journeyProgress = std::max(0.0f, _journeyProgress - GATE_PROGRESS_PENALTY);
+    _currentPhase = _phaseBeforeGate;
+    for (int i = 0; i < GATE_COUNT; ++i)
+        _gateActive[i] = false;
+    if (getEffectsManager())
+        getEffectsManager()->triggerScreenShake(3, 300);
+    if (getParticleSystem())
+    {
+        for (int i = 0; i < 15; ++i)
+        {
+            getParticleSystem()->spawnParticle(_playerX, _playerY, ((float)random(-15, 16)) / 10.f, ((float)random(-15, 16)) / 10.f, 600, 'x', FONT_MEDIUM, DrawMode::XOR);
+        }
+    }
+}
+
 void _3JourneyWithinScene::updateGateQTE(unsigned long currentTime, float dt)
 {
     if (currentTime - _qteStepStartTime > QTE_STEP_TIME_LIMIT_MS)
     {
         debugPrint(DebugFeature::SCENES, "Stage 3: QTE step timed out. Failed gate.");
-        if (getDialogBox())
-            getDialogBox()->showTemporary(loc(StringKey::PREQUEL_STAGE3_GATE_FAILED), 1500);
-        _journeyProgress -= GATE_PROGRESS_PENALTY;
-        _journeyProgress = std::max(0.0f, _journeyProgress);
-        _currentPhase = _phaseBeforeGate;
-        for (int i = 0; i < GATE_COUNT; ++i)
-            _gateActive[i] = false;
-        if (getEffectsManager())
-            getEffectsManager()->triggerScreenShake(3, 300);
-        if (getParticleSystem())
-        {
-            for (int i = 0; i < 15; ++i)
-            {
-                getParticleSystem()->spawnParticle(_playerX, _playerY, ((float)random(-15, 16)) / 10.f, ((float)random(-15, 16)) / 10.f, 600, 'x', FONT_MEDIUM, DrawMode::XOR);
-            }
-        }
+        failGateQTE();
     }
 }
 void _3JourneyWithinScene::handleQTEInput(QTEButton pressedButton)
@@ -505,22 +502,7 @@ void _3JourneyWithinScene::handleQTEInput(QTEButton pressedButton)
     else
     {
         debugPrint(DebugFeature::SCENES, "Stage 3: QTE Step Failed.");
-        if (getDialogBox())
-            getDialogBox()->showTemporary(loc(StringKey::PREQUEL_STAGE3_GATE_FAILED), 1500);
-        _journeyProgress -= GATE_PROGRESS_PENALTY;
-        _journeyProgress = std::max(0.0f, _journeyProgress);
-        _currentPhase = _phaseBeforeGate;
-        for (int i = 0; i < GATE_COUNT; ++i)
-            _gateActive[i] = false;
-        if (getEffectsManager())
-            getEffectsManager()->triggerScreenShake(3, 300);
-        if (getParticleSystem())
-        {
-            for (int i = 0; i < 15; ++i)
-            {
-                getParticleSystem()->spawnParticle(_playerX, _playerY, ((float)random(-15, 16)) / 10.f, ((float)random(-15, 16)) / 10.f, 600, 'x', FONT_MEDIUM, DrawMode::XOR);
-            }
-        }
+        failGateQTE();
     }
 }
 
@@ -559,6 +541,7 @@ void _3JourneyWithinScene::onSceneDraw(Renderer &renderer)
     {
         getDialogBox()->draw();
     }
+    u8g2->setFontPosBaseline();
 }
 
 void _3JourneyWithinScene::drawBackgroundAndZones(Renderer &renderer, int rOffsetX, int rOffsetY) {
@@ -648,23 +631,9 @@ void _3JourneyWithinScene::drawPlayer(Renderer &renderer, int rOffsetX, int rOff
 }
 void _3JourneyWithinScene::drawProgressBar(Renderer &renderer)
 {
-    if (!_gameContext || !_gameContext->display)
-        return;
-    U8G2 *u8g2 = _gameContext->display;
-    int barWidth = renderer.getWidth() / 2;
     int barHeight = 5;
-    int barX = renderer.getXOffset() + (renderer.getWidth() - barWidth) / 2;
     int barY = renderer.getYOffset() + renderer.getHeight() - barHeight - 2;
-    float progressRatio = (_journeyProgress / TARGET_PROGRESS);
-    progressRatio = std::max(0.0f, std::min(1.0f, progressRatio));
-    int fillWidth = static_cast<int>(progressRatio * (barWidth - 2));
-    fillWidth = std::max(0, std::min(fillWidth, barWidth - 2));
-    u8g2->setDrawColor(1);
-    u8g2->drawRFrame(barX, barY, barWidth, barHeight, 1);
-    if (fillWidth > 0)
-    {
-        u8g2->drawRBox(barX + 1, barY + 1, fillWidth, barHeight - 2, 0);
-    }
+    PrequelSceneBase::drawProgressBar(renderer, _journeyProgress / TARGET_PROGRESS, -1, barHeight, barY, true);
 }
 void _3JourneyWithinScene::drawGate(Renderer &renderer, int rOffsetX, int rOffsetY, int gateIndex)
 {
@@ -731,8 +700,9 @@ void _3JourneyWithinScene::drawQTEUI(Renderer &renderer)
         int charX = uiX - (QTE_SEQUENCE_LENGTH * charSpacing / 2) + i * charSpacing;
         if (i == _qteCurrentStep)
         {
+            char btnStr[2] = {btnChar, '\0'};
             u8g2->setDrawColor(1);
-            u8g2->drawRBox(charX - 2, uiY - 2, u8g2->getStrWidth(&btnChar) + 4, u8g2->getMaxCharHeight() + 2, 1);
+            u8g2->drawRBox(charX - 2, uiY - 2, u8g2->getStrWidth(btnStr) + 4, u8g2->getMaxCharHeight() + 2, 1);
             u8g2->setDrawColor(0);
             u8g2->drawGlyph(charX, uiY, btnChar);
             u8g2->setDrawColor(1);
@@ -843,7 +813,7 @@ void _3JourneyWithinScene::handleButton3(unsigned long currentTime)
     }
     break;
     case JourneyPhase::THICKET:
-        _playerAngle += radians(THICKET_ROTATE_SPEED_DEG * 10.0f);
+        _playerAngle += (THICKET_ROTATE_SPEED_DEG * 10.0f) * DEG_TO_RAD_F;
         _playerAngle = normalizeAngleLocal_S3(_playerAngle);
         _playerX += TrigUtils::fastCos(_playerAngle) * BOOST_NUDGE_THICKET;
         _playerY += TrigUtils::fastSin(_playerAngle) * BOOST_NUDGE_THICKET;
@@ -854,9 +824,4 @@ void _3JourneyWithinScene::handleButton3(unsigned long currentTime)
     }
     if (_isBoosting)
         debugPrintf(DebugFeature::SCENES, "Stage 3: Boost Activated (Phase: %d)\r\n", (int)_currentPhase);
-}
-
-void _3JourneyWithinScene::onStageComplete() {
-    // Stage-specific completion logic can be added here if needed
-    debugPrint(DebugFeature::SCENES, "Prequel Stage 3 onStageComplete called.");
 }

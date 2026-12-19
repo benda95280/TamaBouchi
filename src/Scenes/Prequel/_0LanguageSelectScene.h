@@ -21,7 +21,6 @@ private:
     GEMItem menuItemConfirm; 
 
     void onLanguageConfirm();
-    static void onLanguageConfirmWrapper();
 };
 
 #endif // LANGUAGE_SELECT_SCENE_H

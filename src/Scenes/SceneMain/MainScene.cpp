@@ -23,18 +23,19 @@
 #include "ProceduralBackground.h"
 #include "../../DebugUtils.h"
 #include "../../GlobalMappings.h"
+#include "../../Helper/DrawColorGuard.h"
 #include "../../Helper/AssetDrawer.h"
 #include "../../Transitions/PageFlipTransition.h"
 
 
 MainScene::MainScene() : currentPhase(AnimationPhase::PHASE_IDLE),
-                         showMenus(false),
                          _nextIdleAnimTime(0),
-                         _isFirstEntry(true),
+                         showMenus(false),
                          _topMenuYCurrent(0.0f),
                          _bottomMenuYCurrent(0.0f),
                          _topMenuYTarget(0.0f),
-                         _bottomMenuYTarget(0.0f)
+                         _bottomMenuYTarget(0.0f),
+                         _isFirstEntry(true)
 {
 }
 
@@ -58,7 +59,7 @@ void MainScene::onSceneInit()
 
     _iconMenuManager.init(*_gameContext->renderer, *_gameContext->gameStats);
     _idleAnimController.init(*_gameContext->renderer, _gameContext->characterManager, _gameContext->pathGenerator, &_gameContext->rng);
-    _proceduralBackground.init(*_gameContext, {0,0,0,0}); // Temp rect, will re-init in onEnter
+    // _proceduralBackground is initialized in onSceneEnter() once charCoreRect is computed.
 
     // Initialize Weather exclusively for MainScene
     _weatherManager = std::make_unique<WeatherManager>(*_gameContext);
@@ -89,6 +90,13 @@ void MainScene::onSceneEnter()
         debugPrint(DebugFeature::SCENES, "MainScene::onEnter - Game is already in sleeping state. Switching to SleepingScene.");
         _gameContext->sceneManager->requestSetCurrentScene("SLEEPING");
         return;
+    }
+
+    // Ensure WeatherManager exists when re-entering a stacked MainScene (onSceneExit resets it)
+    if (!_weatherManager) {
+        _weatherManager = std::make_unique<WeatherManager>(*_gameContext);
+        _gameContext->weatherManager = _weatherManager.get();
+        _weatherManager->init();
     }
 
     _gameContext->characterManager->updateLevel(_gameContext->gameStats->age);
@@ -348,8 +356,6 @@ void MainScene::onSceneUpdate(unsigned long deltaTime)
                 currentPhase = AnimationPhase::PHASE_IDLE;
                 currentAnimation.reset();
                 showMenus = false;
-                if (showMenus)
-                    _iconMenuManager.resetSelection();
                 scheduleNextIdleAnimation(currentTime);
             }
             else
@@ -465,18 +471,25 @@ void MainScene::drawCharacter(Renderer& renderer) {
     }
     else if (currentPhase == AnimationPhase::PHASE_IDLE)
     {
-        if (_idleAnimController.isAnimating())
+        bool idleAnimating = _idleAnimController.isAnimating();
+        bool isPathAnim = idleAnimating &&
+                          _idleAnimController.getActiveAnimType() == IdleAnimationController::CurrentIdleAnimType::PATH;
+        if (!idleAnimating || isPathAnim)
         {
-            _idleAnimController.draw();
-        }
-        else
-        { 
             GraphicAssetData baseAsset;
             if (_gameContext->characterManager->getGraphicAssetData(GraphicType::STATIC_IDLE, baseAsset) && baseAsset.isValid()) {
                 AssetDrawer::draw(renderer, targetEggX, targetEggY, baseAsset);
             }
+            drawSicknessOverlay(renderer);
         }
-        drawSicknessOverlay(renderer);
+        if (idleAnimating)
+        {
+            _idleAnimController.draw();
+            if (!isPathAnim)
+            {
+                drawSicknessOverlay(renderer);
+            }
+        }
     }
 }
 
@@ -501,14 +514,12 @@ void MainScene::onSceneDraw(Renderer& renderer)
 
     drawCharacter(renderer);
     
-    _proceduralBackground.drawForegroundLayers(renderer); // This is empty, kept for structure
-    
-    uint8_t originalColor = u8g2->getDrawColor();
-    u8g2->setDrawColor(2); 
-    if (_weatherManager) {
-        _weatherManager->drawForeground(currentPhase == AnimationPhase::PHASE_IDLE);
+    {
+        DrawColorGuard colorGuard(u8g2, 2);
+        if (_weatherManager) {
+            _weatherManager->drawForeground(currentPhase == AnimationPhase::PHASE_IDLE);
+        }
     }
-    u8g2->setDrawColor(originalColor);
 
     int currentTopMenuDrawY = static_cast<int>(roundf(_topMenuYCurrent));
     if (currentTopMenuDrawY < renderer.getYOffset() + MENU_BAR_HEIGHT)

@@ -10,15 +10,17 @@ HardwareInputController::HardwareInputController() {
 
 void HardwareInputController::init(
     GameContext* context,
-    std::function<void()> activityCallback 
+    ActivityCallback activityCallback
     ) {
     _context = context;
     _onActivityCallback = activityCallback; 
 
-    // Initialize pull-up resistors for hardware stability
+    // Initialize pull-up resistors for hardware stability.
+    // Note: On ESP32, GPIO 34 and 35 are input-only with no internal pull-ups;
+    // external pull-up resistors are required on those lines.
     pinMode(VIRTUAL_BTN_OK, INPUT_PULLUP);
-    pinMode(PHYSICAL_UP_BUTTON_PIN, INPUT_PULLUP);
-    pinMode(PHYSICAL_DOWN_BUTTON_PIN, INPUT_PULLUP);
+    pinMode(PHYSICAL_UP_BUTTON_PIN, INPUT);
+    pinMode(PHYSICAL_DOWN_BUTTON_PIN, INPUT);
 
     // Initialize physical buttons
     _btnOk.init(VIRTUAL_BTN_OK, true);
@@ -56,31 +58,25 @@ void HardwareInputController::update(unsigned long currentTime) {
         activityDetected = true;
     }
 
-    // --- UP Button Logic ---
-    _btnUp.onTransition(currentTime);
-    if (_btnUp.justPressed()) {
-        _context->inputManager->processButtonEvent(EDGE_Button::UP, EDGE_Event::PRESS);
-        activityDetected = true;
-    }
-    if (_btnUp.justReleased()) {
-        _context->inputManager->processButtonEvent(EDGE_Button::UP, EDGE_Event::RELEASE);
-        _context->inputManager->processButtonEvent(EDGE_Button::UP, EDGE_Event::CLICK);
-        activityDetected = true;
-    }
-
-    // --- DOWN Button Logic ---
-    _btnDown.onTransition(currentTime);
-    if (_btnDown.justPressed()) {
-        _context->inputManager->processButtonEvent(EDGE_Button::DOWN, EDGE_Event::PRESS);
-        activityDetected = true;
-    }
-    if (_btnDown.justReleased()) {
-        _context->inputManager->processButtonEvent(EDGE_Button::DOWN, EDGE_Event::RELEASE);
-        _context->inputManager->processButtonEvent(EDGE_Button::DOWN, EDGE_Event::CLICK);
-        activityDetected = true;
-    }
+    activityDetected |= processSimpleButton(_btnUp, EDGE_Button::UP, currentTime);
+    activityDetected |= processSimpleButton(_btnDown, EDGE_Button::DOWN, currentTime);
 
     if (activityDetected && _onActivityCallback) {
         _onActivityCallback();
     }
+}
+
+bool HardwareInputController::processSimpleButton(SimpleButton& btn, EDGE_Button edgeBtn, unsigned long currentTime) {
+    bool activity = false;
+    btn.onTransition(currentTime);
+    if (btn.justPressed()) {
+        _context->inputManager->processButtonEvent(edgeBtn, EDGE_Event::PRESS);
+        activity = true;
+    }
+    if (btn.justReleased()) {
+        _context->inputManager->processButtonEvent(edgeBtn, EDGE_Event::RELEASE);
+        _context->inputManager->processButtonEvent(edgeBtn, EDGE_Event::CLICK);
+        activity = true;
+    }
+    return activity;
 }

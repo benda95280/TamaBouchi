@@ -7,21 +7,13 @@
 #include "GEM_u8g2.h" 
 #include "../../System/GameContext.h" 
 
-void PlayMenuScene::onFlappyTuckSelectWrapper() {
-    if (_activeGemScene) static_cast<PlayMenuScene*>(_activeGemScene)->onFlappyTuckSelect();
-}
-void PlayMenuScene::onEffectsTestSelectWrapper() {
-    if (_activeGemScene) static_cast<PlayMenuScene*>(_activeGemScene)->onEffectsTestSelect();
-}
-void PlayMenuScene::onBackSelectWrapper() {
-    if (_activeGemScene) static_cast<PlayMenuScene*>(_activeGemScene)->onBackSelect();
-}
-
 PlayMenuScene::PlayMenuScene() :
     GEMSceneBase(),
-    menuItemFlappyTuck("", onFlappyTuckSelectWrapper),
-    menuItemEffectsTest("", onEffectsTestSelectWrapper),
-    menuItemBack("", onBackSelectWrapper)
+    menuItemFlappyTuck("", invokeMember<PlayMenuScene, &PlayMenuScene::onFlappyTuckSelect>),
+#ifdef DEBUG_ENABLED
+    menuItemEffectsTest("", invokeMember<PlayMenuScene, &PlayMenuScene::onEffectsTestSelect>),
+#endif
+    menuItemBack("", invokeMember<PlayMenuScene, &PlayMenuScene::onBackSelect>)
 {
     debugPrint(DebugFeature::SCENES, "PlayMenuScene constructor");
 }
@@ -32,14 +24,18 @@ PlayMenuScene::~PlayMenuScene() {
 
 void PlayMenuScene::onMenuSetup() {
     _mainMenuPage.addMenuItem(menuItemFlappyTuck);
+#ifdef DEBUG_ENABLED
     _mainMenuPage.addMenuItem(menuItemEffectsTest);
+#endif
     _mainMenuPage.addMenuItem(menuItemBack);
 }
 
 void PlayMenuScene::onMenuEnter() {
     _mainMenuPage.setTitle(loc(StringKey::ACTION_PLAYING)); 
     menuItemFlappyTuck.setTitle("Flappy Tama"); 
+#ifdef DEBUG_ENABLED
     menuItemEffectsTest.setTitle("Effects Test"); 
+#endif
     menuItemBack.setTitle(loc(StringKey::HINT_EXIT)); 
 }
 
@@ -57,9 +53,11 @@ void PlayMenuScene::onBackSelect() {
     }
 }
 
+#ifdef DEBUG_ENABLED
 void PlayMenuScene::onEffectsTestSelect() {
     debugPrint(DebugFeature::SCENES, "PlayMenuScene: Effects Test selected.");
     if (_gameContext && _gameContext->sceneManager) { 
         _gameContext->sceneManager->requestPushScene("EFFECTS_TEST");
     }
 }
+#endif

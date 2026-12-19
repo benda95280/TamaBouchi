@@ -5,8 +5,11 @@
 #include "Scenes/SceneMain/Weather/WeatherTypes.h"
 #include "GlobalMappings.h"
 #include <Arduino.h>
-#include <vector>
+#include <array>
+#include <memory>
+#include <variant>
 #include "Scenes/SceneMain/Weather/Effects/BirdManager.h"
+#include "Scenes/SceneMain/Weather/Effects/CloudRenderer.h"
 #include "Effects/None/NoneWeatherEffect.h"
 #include "Effects/Sunny/SunnyWeatherEffect.h"
 #include "Effects/Cloudy/CloudyWeatherEffect.h"
@@ -47,24 +50,19 @@ public:
     [[nodiscard]] static const char* weatherTypeToString(WeatherType type);
     [[nodiscard]] static const char* rainStateToString(RainIntensityState state);
 
-    [[nodiscard]] const uint8_t* getDefaultFont() const { return _defaultFont; }
-    void setDefaultFont(const uint8_t* font) { _defaultFont = font; }
-
     void clearEffects();
 
 private:
     GameContext& _context;
-    const uint8_t* _defaultFont = FONT_MEDIUM;
 
+    CloudRenderer _sharedCloudRenderer;
     NoneWeatherEffect _noneEffect;
     SunnyWeatherEffect _sunnyEffect;
-    CloudyWeatherEffect _cloudyEffect;
     PrecipitationEffect _precipitationEffect;
-    RainbowWeatherEffect _rainbowEffect;
-    StormWeatherEffect _stormEffect;
     WindyWeatherEffect _windyEffect;
-    FogWeatherEffect _fogEffect;
     AuroraWeatherEffect _auroraEffect;
+    std::variant<std::monostate, CloudyWeatherEffect, RainbowWeatherEffect, StormWeatherEffect> _primaryComplexEffect;
+    std::unique_ptr<FogWeatherEffect> _fogEffect;
 
     std::array<WeatherEffectBase*, 5> _activeEffectPtrs;
     uint8_t _activeEffectCount = 0;
@@ -84,9 +82,6 @@ private:
     static const unsigned long WIND_TRANSITION_DURATION_MS = 15000;
     static constexpr float STORM_WIND_FACTOR_MIN = 1.0f;
 
-    unsigned long _lastStatImpactTime = 0;
-    static const unsigned long STAT_IMPACT_INTERVAL_MS = 5000;
-
     WeatherType _pendingNextWeatherType = WeatherType::NONE;
     bool _isFadingOut = false;
     static const unsigned long FADEOUT_DURATION_MS = 30000;
@@ -94,7 +89,6 @@ private:
     void updateWeatherState(unsigned long currentTime);
     void updateWind(unsigned long currentTime);
     void selectNextWeather(unsigned long currentTime);
-    void applyStatImpacts(unsigned long currentTime);
     void updateParticleDensity(unsigned long currentTime);
     void updateWeatherComposition(WeatherType type);
     [[nodiscard]] WeatherType peekNextWeatherType() const;

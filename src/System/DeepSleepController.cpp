@@ -107,10 +107,12 @@ void DeepSleepController::goToSleep(bool forcedByCommand, int virtualDurationMin
     delay(20);
 
     if (_display) {
-        if (_displayMutex) xSemaphoreTake(_displayMutex, portMAX_DELAY);
-        _display->setPowerSave(1); 
-        if (_displayMutex) xSemaphoreGive(_displayMutex);
-        debugPrint(DebugFeature::DEEP_SLEEP, "  Display power save ON.");
+        bool tookMutex = !_displayMutex || (xSemaphoreTake(_displayMutex, pdMS_TO_TICKS(200)) == pdTRUE);
+        if (tookMutex) {
+            _display->setPowerSave(1);
+            if (_displayMutex) xSemaphoreGive(_displayMutex);
+            debugPrint(DebugFeature::DEEP_SLEEP, "  Display power save ON.");
+        }
     }
     delay(50); 
 

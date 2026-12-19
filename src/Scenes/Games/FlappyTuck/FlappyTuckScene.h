@@ -1,6 +1,5 @@
 #pragma once
 
-#include <vector>
 #include "../GameScene.h" 
 #include "GameObject.h"
 #include "Pipe.h"
@@ -121,6 +120,4 @@ private:
     static const unsigned long MAX_POWERUP_SPAWN_INTERVAL_MS = 20000;
     static const unsigned long MIN_ENEMY_SPAWN_INTERVAL_MS = 4000;
     static const unsigned long MAX_ENEMY_SPAWN_INTERVAL_MS = 8000;
-
-    bool _wasPausedByFatigue = false; 
 };

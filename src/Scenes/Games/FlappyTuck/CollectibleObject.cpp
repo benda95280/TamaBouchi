@@ -3,15 +3,15 @@
 CollectibleObject::CollectibleObject()
     : GameObjectBase(), _type(CollectibleType::COIN) {}
 
-CollectibleObject::CollectibleObject(float x, float y, CollectibleType type, const GraphicAssetData* asset)
+CollectibleObject::CollectibleObject(float initX, float y, CollectibleType type, const GraphicAssetData* asset)
     : GameObjectBase(), _type(type) {
-    _x = x;
+    _x = initX;
     _y = y;
     _asset = asset;
 }
 
-void CollectibleObject::spawn(float x, float y, CollectibleType type, const GraphicAssetData* asset) {
-    _x = x;
+void CollectibleObject::spawn(float spawnX, float y, CollectibleType type, const GraphicAssetData* asset) {
+    _x = spawnX;
     _y = y;
     _type = type;
     _asset = asset;

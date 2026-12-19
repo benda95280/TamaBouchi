@@ -45,11 +45,10 @@ void GameStats::load() {
     Preferences prefs; 
     if (prefs.begin(PREF_STATS_NAMESPACE, true)) { 
         unsigned long now = millis();
-        SaveBlob blob;
-        memset(&blob, 0, sizeof(SaveBlob)); // Ensure missing fields default to 0
+        SaveBlob blob = SaveBlob::createClean();
         size_t readLen = prefs.getBytes(PREF_KEY_SAVE_BLOB, &blob, sizeof(SaveBlob));
 
-        if (readLen > 0 && blob.magic == 0x54414D41) {
+        if (readLen == sizeof(SaveBlob) && blob.magic == SaveBlob::MAGIC && blob.version == SaveBlob::CURRENT_VERSION) {
             runningTime = (unsigned long)blob.accumulatedRunningTime;
             playingTimeMinutes = blob.playingTimeMinutes;
             weight = blob.weight;
@@ -98,8 +97,7 @@ void GameStats::save() {
     Preferences prefs;
     if (prefs.begin(PREF_STATS_NAMESPACE, false)) {
         unsigned long now = millis();
-        SaveBlob blob;
-        memset(&blob, 0, sizeof(SaveBlob)); // FIX: Zero-initialize struct to prevent garbage padding bytes hitting NVS
+        SaveBlob blob = SaveBlob::createClean();
         blob.accumulatedRunningTime = getActiveRuntimeMs();
         blob.playingTimeMinutes = playingTimeMinutes;
         blob.weight = weight;
@@ -112,12 +110,18 @@ void GameStats::save() {
         blob.hunger = hunger;
         blob.poopCount = poopCount;
         blob.sickness = sickness;
-        blob.remainingSicknessMs = (sicknessEndTime > now) ? (uint64_t)(sicknessEndTime - now) : 0;
+        blob.remainingSicknessMs = (sicknessEndTime > 0 && static_cast<long>(sicknessEndTime - now) > 0)
+                                       ? static_cast<uint64_t>(static_cast<long>(sicknessEndTime - now))
+                                       : 0;
         blob.isSleeping = isSleeping;
-        blob.elapsedSleepMs = (isSleeping && sleepStartTime > 0 && now > sleepStartTime) ? (uint64_t)(now - sleepStartTime) : 0;
+        blob.elapsedSleepMs = (isSleeping && sleepStartTime > 0 && static_cast<long>(now - sleepStartTime) > 0)
+                                  ? static_cast<uint64_t>(static_cast<long>(now - sleepStartTime))
+                                  : 0;
         blob.selectedLanguage = selectedLanguage;
         blob.currentWeather = currentWeather;
-        blob.remainingWeatherMs = (nextWeatherChangeTime > now) ? (uint32_t)(nextWeatherChangeTime - now) : 0;
+        blob.remainingWeatherMs = (nextWeatherChangeTime > 0 && static_cast<long>(nextWeatherChangeTime - now) > 0)
+                                      ? static_cast<uint32_t>(static_cast<long>(nextWeatherChangeTime - now))
+                                      : 0;
         blob.completedPrequelStage = completedPrequelStage;
         blob.backgroundSeed = backgroundSeed;
         blob.flappyCoins = FlappyTuckCoins;
@@ -151,6 +155,9 @@ void GameStats::reset() {
     fatigueResidue = 0.0f;
     hungerResidue = 0.0f;
     dirtyResidue = 0.0f;
+    isTimeFrozen = false;
+    timeFrozenAtMs = 0;
+    totalFrozenTimeMs = 0;
     _isDirty = true;
 }
 
@@ -206,7 +213,7 @@ void GameStats::deepSleepWakeUp(int minutesSleptOriginal) {
             FastRNG localRNG(millis() ^ esp_random() ^ (uint32_t)minutesSleptOriginal); // Setup a localized determinism 
             if (localRNG.next(1000) < (uint32_t)(totalChance % 1000)) expectedPoops++;            
             for (int i = 0; i < expectedPoops && poopCount < STAT_MAX_POOP; ++i) {
-                setPoopCount(poopCount + 1, false);
+                setPoopCount(poopCount + 1);
                 setDirty(GameMath::applyStatDelta(dirty, 5, STAT_MAX_GENERAL));
             }
             debugPrintf(DebugFeature::GAME_STATS, "  PoopCount: %u -> %u", oldPoopCount, poopCount);
@@ -214,29 +221,24 @@ void GameStats::deepSleepWakeUp(int minutesSleptOriginal) {
             debugPrint(DebugFeature::GAME_STATS, "  Poop not applicable for current level, no change.");
          }
 
+         auto adjustTimerAfterSleep = [currentTime, sleepMillis](unsigned long& timerMs, const char* expiredMsg) {
+             if (timerMs > 0) {
+                 long remainingMs = static_cast<long>(timerMs - currentTime);
+                 if (remainingMs > 0 && sleepMillis >= static_cast<unsigned long>(remainingMs)) {
+                     timerMs = currentTime;
+                     debugPrint(DebugFeature::GAME_STATS, expiredMsg);
+                 } else if (timerMs > sleepMillis) {
+                     timerMs -= sleepMillis;
+                 }
+             }
+         };
+
          unsigned long oldNextWeatherChangeTime = nextWeatherChangeTime;
-         if (nextWeatherChangeTime > 0) { 
-            long remainingWeatherTimeMillis = (long)nextWeatherChangeTime - (long)currentTime; 
-            if (sleepMillis >= remainingWeatherTimeMillis && remainingWeatherTimeMillis > 0) { 
-                nextWeatherChangeTime = currentTime; 
-                debugPrint(DebugFeature::GAME_STATS, "  Weather timer expired during sleep, reset to change now."); 
-            } else if (nextWeatherChangeTime > sleepMillis) { 
-                nextWeatherChangeTime -= sleepMillis; 
-            }
-         }
+         adjustTimerAfterSleep(nextWeatherChangeTime, "  Weather timer expired during sleep, reset to change now.");
          debugPrintf(DebugFeature::GAME_STATS, "  NextWeatherChangeTime: %lu -> %lu", oldNextWeatherChangeTime, nextWeatherChangeTime);
 
-
          unsigned long oldSicknessEndTime = sicknessEndTime;
-         if (sicknessEndTime > 0) { 
-            long remainingSicknessTimeMillis = (long)sicknessEndTime - (long)currentTime; 
-            if (sleepMillis >= remainingSicknessTimeMillis && remainingSicknessTimeMillis > 0) { 
-                sicknessEndTime = currentTime; 
-                debugPrint(DebugFeature::GAME_STATS, "  Sickness timer likely expired during sleep, reset to check now."); 
-            } else if (sicknessEndTime > sleepMillis) { 
-                sicknessEndTime -= sleepMillis; 
-            }
-         }
+         adjustTimerAfterSleep(sicknessEndTime, "  Sickness timer likely expired during sleep, reset to check now.");
          debugPrintf(DebugFeature::GAME_STATS, "  SicknessEndTime: %lu -> %lu", oldSicknessEndTime, sicknessEndTime);
 
          if (isSleeping) { 
@@ -249,11 +251,26 @@ void GameStats::deepSleepWakeUp(int minutesSleptOriginal) {
 }
 
 void GameStats::addPoints(uint32_t amount) { if (amount == 0) return; points += amount; updateAgeBasedOnPoints(); _isDirty = true; }
-void GameStats::setHealth(uint8_t value) { uint8_t newVal = std::min(STAT_MAX_GENERAL, std::max((uint8_t)0, value)); if (health == newVal) return; health = newVal; checkAndApplyConsequences(); _isDirty = true; }
-void GameStats::setHappiness(uint8_t value) { uint8_t newVal = std::min(STAT_MAX_GENERAL, std::max((uint8_t)0, value)); if (happiness == newVal) return; happiness = newVal; checkAndApplyConsequences(); _isDirty = true; }
-void GameStats::setDirty(uint8_t value) { uint8_t newVal = std::min(STAT_MAX_GENERAL, std::max((uint8_t)0, value)); if (dirty == newVal) return; dirty = newVal; checkAndApplyConsequences(); _isDirty = true; }
-void GameStats::setFatigue(uint8_t value) { uint8_t newVal = std::min(STAT_MAX_GENERAL, std::max((uint8_t)0, value)); if (fatigue == newVal) return; fatigue = newVal; checkAndApplyConsequences(); _isDirty = true; }
-void GameStats::setHunger(uint8_t value) { uint8_t newVal = std::min(STAT_MAX_GENERAL, std::max((uint8_t)0, value)); if (hunger == newVal) return; hunger = newVal; checkAndApplyConsequences(); _isDirty = true; }
+void GameStats::setClampedStat(uint8_t& field, uint8_t value) {
+    uint8_t newVal = std::min(STAT_MAX_GENERAL, value);
+    if (field == newVal) return;
+    field = newVal;
+    checkAndApplyConsequences();
+    _isDirty = true;
+}
+void GameStats::setHealth(uint8_t value) { setClampedStat(health, value); }
+void GameStats::setHappiness(uint8_t value) { setClampedStat(happiness, value); }
+void GameStats::setDirty(uint8_t value) { setClampedStat(dirty, value); }
+void GameStats::setFatigue(uint8_t value) { setClampedStat(fatigue, value); }
+void GameStats::setHunger(uint8_t value) { setClampedStat(hunger, value); }
+
+void GameStats::applyStatResidue(uint8_t& field, float& residue) {
+    if (fabsf(residue) >= 1.0f) {
+        int delta = static_cast<int>(residue);
+        setClampedStat(field, GameMath::applyStatDelta(field, delta, STAT_MAX_GENERAL));
+        residue -= static_cast<float>(delta);
+    }
+}
 void GameStats::setSickness(Sickness value, unsigned long durationMillis, bool autoSave) {
     if (sickness == value) return;
     sickness = value;
@@ -277,13 +294,13 @@ void GameStats::setIsSleeping(bool value, bool autoSave) {
     _isDirty = true;
     if (autoSave) save();
 }
-void GameStats::setPoopCount(uint8_t value, bool autoSave) {
+void GameStats::setPoopCount(uint8_t value) {
     uint8_t newVal = std::min(STAT_MAX_POOP, std::max((uint8_t)0, value));
     if (poopCount == newVal) return;
     poopCount = newVal;
     checkAndApplyConsequences();
     _isDirty = true;
-    // FIX: Removed synchronous save() to prevent NVS flash wear. Deferring to PeriodicTaskManager.
+    // Deferred save to PeriodicTaskManager to prevent NVS flash wear.
 }
 void GameStats::setLanguage(Language value) { 
     if (selectedLanguage == value) return;
@@ -324,7 +341,6 @@ uint8_t GameStats::getModifiedHappiness() const {
 }
 uint8_t GameStats::getModifiedFatigue() const { return fatigue; }
 uint8_t GameStats::getModifiedDirty() const { return dirty; }
-uint8_t GameStats::getModifiedHealth() const { return health; }
 
 const char* GameStats::getSicknessString() const {
     switch (sickness) {
@@ -339,7 +355,13 @@ const char* GameStats::getSicknessString() const {
 }
 
 bool GameStats::isSick() const { return sickness != Sickness::NONE; }
-bool GameStats::updateSickness(unsigned long currentTime) { if (isSick() && sicknessEndTime > 0 && currentTime >= sicknessEndTime) { setSickness(Sickness::NONE); return true; } return false; }
+bool GameStats::updateSickness(unsigned long currentTime) {
+    if (isSick() && sicknessEndTime > 0 && static_cast<long>(currentTime - sicknessEndTime) >= 0) {
+        setSickness(Sickness::NONE);
+        return true;
+    }
+    return false;
+}
 
 uint32_t GameStats::getInGameDays() const {
     // Total elapsed time divided by the length of one game day
@@ -369,7 +391,7 @@ void GameStats::toggleTimeFreeze() {
 void GameStats::setTimeOfDay(float fraction) {
     _pendingTimeFraction = std::clamp(fraction, 0.0f, 1.0f);
     _pendingTimeUpdate.store(true, std::memory_order_release);
-    debugPrintf(DebugFeature::GAME_STATS, "Time of day change REQUESTED: %.2f fraction", _pendingTimeFraction);
+    debugPrintf(DebugFeature::GAME_STATS, "Time of day change REQUESTED: %.2f fraction", static_cast<double>(_pendingTimeFraction));
 }
 
 void GameStats::processPendingUpdates() {
@@ -388,7 +410,7 @@ void GameStats::processPendingUpdates() {
         }
         runningTime += diff;
         _isDirty = true;
-        debugPrintf(DebugFeature::GAME_STATS, "Time of day set applied: %.2f fraction (diff: %ld ms)", fraction, diff);
+        debugPrintf(DebugFeature::GAME_STATS, "Time of day set applied: %.2f fraction (diff: %ld ms)", static_cast<double>(fraction), diff);
     }
 }
 
@@ -430,12 +452,8 @@ bool GameStats::updateAccumulatedStats(unsigned long currentTime, unsigned long 
         setFatigue(GameMath::applyStatDelta(fatigue, -(timeDeltaMinutes * GameRates::SLEEP_FATIGUE_RECOVERY_PER_MIN)));
 
         if (charMgr->currentLevelCanBeHungry()) {
-            hungerResidue += (float)timeDeltaMinutes / (float)GameRates::SLEEP_HUNGER_INCREASE_INTERVAL_MIN;
-            if (hungerResidue >= 1.0f) {
-                int delta = (int)hungerResidue;
-                setHunger(GameMath::applyStatDelta(hunger, delta, STAT_MAX_GENERAL));
-                hungerResidue -= delta;
-            }
+            hungerResidue += static_cast<float>(timeDeltaMinutes) / static_cast<float>(GameRates::SLEEP_HUNGER_INCREASE_INTERVAL_MIN);
+            applyStatResidue(hunger, hungerResidue);
         }
         
         setDirty(GameMath::applyStatDelta(dirty, timeDeltaMinutes / GameRates::SLEEP_DIRTY_INCREASE_INTERVAL_MIN, STAT_MAX_GENERAL));
@@ -443,7 +461,7 @@ bool GameStats::updateAccumulatedStats(unsigned long currentTime, unsigned long 
         if (charMgr->currentLevelCanPoop() && poopCount < STAT_MAX_POOP) {
             int poopChanceSleeping = timeDeltaMinutes * GameRates::SLEEP_POOP_CHANCE_PER_MIN_OUT_OF_1000;
             if (localRng.next(1000) < (uint32_t)poopChanceSleeping) {
-                setPoopCount(poopCount + 1, false);
+                setPoopCount(poopCount + 1);
                 setDirty(GameMath::applyStatDelta(dirty, 5, STAT_MAX_GENERAL));
             }
         }
@@ -455,7 +473,7 @@ bool GameStats::updateAccumulatedStats(unsigned long currentTime, unsigned long 
         // Base fatigue increase
         int fatigueIncrease = timeDeltaMinutes * GameRates::AWAKE_FATIGUE_INCREASE_PER_MIN; 
         if (currentWeather == WeatherType::SUNNY || currentWeather == WeatherType::STORM) { fatigueIncrease += timeDeltaMinutes * 1; }
-        setFatigue(std::min(STAT_MAX_GENERAL, (uint8_t)(fatigue + fatigueIncrease)));
+        setFatigue(GameMath::applyStatDelta(fatigue, fatigueIncrease, STAT_MAX_GENERAL));
         
         // Base dirty increase
         int dirtyIncrease = 0;
@@ -466,12 +484,12 @@ bool GameStats::updateAccumulatedStats(unsigned long currentTime, unsigned long 
         if (charMgr && charMgr->currentLevelCanPoop() && poopCount > 0) {
             dirtyIncrease += timeDeltaMinutes * (5 * poopCount); // Poop makes it dirtier faster
         }
-        setDirty(std::min(STAT_MAX_GENERAL, (uint8_t)(dirty + dirtyIncrease)));
+        setDirty(GameMath::applyStatDelta(dirty, dirtyIncrease, STAT_MAX_GENERAL));
 
         // Base hunger increase (if applicable)
         if (charMgr->currentLevelCanBeHungry()) {
             int hungerIncrease = timeDeltaMinutes * 1; // 1 hunger per minute
-            setHunger(std::min(STAT_MAX_GENERAL, (uint8_t)(hunger + hungerIncrease)));
+            setHunger(GameMath::applyStatDelta(hunger, hungerIncrease, STAT_MAX_GENERAL));
         }
 
         // Poop chance (if applicable)
@@ -481,7 +499,7 @@ bool GameStats::updateAccumulatedStats(unsigned long currentTime, unsigned long 
                 poopChance = timeDeltaMinutes * 2; // e.g. 2/1000 per minute of being awake
             }
             if (localRng.next(1000) < (uint32_t)poopChance) {
-                setPoopCount(poopCount + 1, false);
+                setPoopCount(poopCount + 1);
                 setDirty(GameMath::applyStatDelta(dirty, 15, STAT_MAX_GENERAL)); // Pooping makes it dirtier
                 debugPrintf(DebugFeature::GAME_STATS, "GameStats AccumStats: Character pooped! Count: %d", poopCount);
             }
@@ -555,31 +573,11 @@ bool GameStats::updateAccumulatedStats(unsigned long currentTime, unsigned long 
     }
 
     // --- Apply accumulated residues ---
-    if (std::fabs(healthResidue) >= 1.0f) { // Enforce float evaluation
-        int delta = (int)healthResidue;
-        setHealth(std::max(0, std::min((int)STAT_MAX_GENERAL, (int)health + delta)));
-        healthResidue -= (float)delta;
-    }
-    if (std::fabs(happinessResidue) >= 1.0f) {
-        int delta = (int)happinessResidue;
-        setHappiness(std::max(0, std::min((int)STAT_MAX_GENERAL, (int)happiness + delta)));
-        happinessResidue -= (float)delta;
-    }
-    if (std::fabs(fatigueResidue) >= 1.0f) {
-        int delta = (int)fatigueResidue;
-        setFatigue(std::max(0, std::min((int)STAT_MAX_GENERAL, (int)fatigue + delta)));
-        fatigueResidue -= (float)delta;
-    }
-    if (std::fabs(hungerResidue) >= 1.0f) {
-        int delta = (int)hungerResidue;
-        setHunger(std::max(0, std::min((int)STAT_MAX_GENERAL, (int)hunger + delta)));
-        hungerResidue -= (float)delta;
-    }
-    if (std::fabs(dirtyResidue) >= 1.0f) {
-        int delta = (int)dirtyResidue;
-        setDirty(std::max(0, std::min((int)STAT_MAX_GENERAL, (int)dirty + delta)));
-        dirtyResidue -= (float)delta;
-    }
+    applyStatResidue(health, healthResidue);
+    applyStatResidue(happiness, happinessResidue);
+    applyStatResidue(fatigue, fatigueResidue);
+    applyStatResidue(hunger, hungerResidue);
+    applyStatResidue(dirty, dirtyResidue);
     
     // Determine if any stat actually changed
     statsActuallyChanged = (health != initialHealth || happiness != initialHappiness || fatigue != initialFatigue ||

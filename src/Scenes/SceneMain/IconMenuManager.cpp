@@ -9,7 +9,6 @@
 #include "../../Graphics.h" 
 #include <U8g2lib.h>
 #include <Arduino.h>
-#include <vector> 
 #include "SerialForwarder.h"
 
 // Define our 8x8 UI icons properly (1bpp) so they don't use the massive 32x32 RLE action sprites
@@ -46,8 +45,8 @@ void IconMenuManager::setupLayout() {
     int screenWidth = _renderer->getWidth();
 
     debugPrintf(DebugFeature::SCENES, "IconMenuManager: Setting up layout for age %u...\r\n", _gameStats->age);
-    _topIcons.clear();
-    _bottomIcons.clear();
+    _topIconCount = 0;
+    _bottomIconCount = 0;
 
     const int iconRelativeY = ICON_SPACING; 
 
@@ -58,59 +57,44 @@ void IconMenuManager::setupLayout() {
     IconAction action1 = IconAction::ACTION_ICON1;
     IconAction action2 = IconAction::ACTION_ICON2;
     IconAction action3 = IconAction::ACTION_ICON3;
-    IconAction action4 = IconAction::ACTION_ICON4;
     IconAction action5 = IconAction::ACTION_ICON5;
     IconAction action6 = IconAction::ACTION_ICON6;
 
-
     if (_gameStats->age == 0) {
-        _topIcons.push_back(IconInfo(&Asset_UI_Stats, statsAction, ICON_SPACING, iconRelativeY));
-        _topIcons.push_back(IconInfo(&Asset_UI_Params, paramsAction, screenWidth - ICON_WIDTH - ICON_SPACING, iconRelativeY));
-        _bottomIcons.push_back(IconInfo(&Asset_UI_Actions, actionsAction, ICON_SPACING, iconRelativeY));
+        _topIcons[_topIconCount++] = IconInfo(&Asset_UI_Stats, statsAction, ICON_SPACING, iconRelativeY);
+        _topIcons[_topIconCount++] = IconInfo(&Asset_UI_Params, paramsAction, screenWidth - ICON_WIDTH - ICON_SPACING, iconRelativeY);
+        _bottomIcons[_bottomIconCount++] = IconInfo(&Asset_UI_Actions, actionsAction, ICON_SPACING, iconRelativeY);
         int sleepIconX = ICON_SPACING + ICON_WIDTH + ICON_SPACING;
-        _bottomIcons.push_back(IconInfo(&Asset_UI_Sleep, sleepAction, sleepIconX, iconRelativeY));
-
+        _bottomIcons[_bottomIconCount++] = IconInfo(&Asset_UI_Sleep, sleepAction, sleepIconX, iconRelativeY);
     } else {
-        std::vector<IconInfo> tempTop;
-        std::vector<IconInfo> tempBottom;
+        std::array<IconInfo, MAX_ICONS_PER_ROW> tempTop{};
+        std::array<IconInfo, MAX_ICONS_PER_ROW> tempBottom{};
+        uint8_t tempTopCount = 0;
+        uint8_t tempBottomCount = 0;
 
-        if (_gameStats->age == 1) {
-            tempTop.push_back(IconInfo(&Asset_UI_Actions, action1));
-            tempTop.push_back(IconInfo(&Asset_UI_Params, action2));
-            tempTop.push_back(IconInfo(&Asset_UI_Sleep, action3));
-            tempBottom.push_back(IconInfo(&Asset_UI_Stats, statsAction));
-            tempBottom.push_back(IconInfo(&Asset_UI_Params, paramsAction));
-            tempBottom.push_back(IconInfo(&Asset_UI_Sleep, sleepAction)); 
-        } else { // Age 2+
-            tempTop.push_back(IconInfo(&Asset_UI_Actions, action1));
-            tempTop.push_back(IconInfo(&Asset_UI_Params, action2));
-            tempTop.push_back(IconInfo(&Asset_UI_Sleep, action3));
-            tempBottom.push_back(IconInfo(&Asset_UI_Stats, statsAction));
-            tempBottom.push_back(IconInfo(&Asset_UI_Params, paramsAction));
-            tempBottom.push_back(IconInfo(&Asset_UI_Sleep, sleepAction)); 
-            tempBottom.push_back(IconInfo(&Asset_UI_Dummy1, action5));
-            tempBottom.push_back(IconInfo(&Asset_UI_Dummy2, action6));
+        tempTop[tempTopCount++] = IconInfo(&Asset_UI_Actions, action1);
+        tempTop[tempTopCount++] = IconInfo(&Asset_UI_Params, action2);
+        tempTop[tempTopCount++] = IconInfo(&Asset_UI_Sleep, action3);
+        tempBottom[tempBottomCount++] = IconInfo(&Asset_UI_Stats, statsAction);
+        tempBottom[tempBottomCount++] = IconInfo(&Asset_UI_Params, paramsAction);
+        tempBottom[tempBottomCount++] = IconInfo(&Asset_UI_Sleep, sleepAction);
+        if (_gameStats->age != 1) { // Age 2+
+            tempBottom[tempBottomCount++] = IconInfo(&Asset_UI_Dummy1, action5);
+            tempBottom[tempBottomCount++] = IconInfo(&Asset_UI_Dummy2, action6);
         }
 
-        if (!tempTop.empty()) {
-            int totalTopWidth = tempTop.size() * ICON_WIDTH + (tempTop.size() - 1) * ICON_SPACING;
-            int startTopX = (screenWidth - totalTopWidth) / 2;
-            int currentTopX = startTopX;
-            for (const auto& icon : tempTop) {
-                _topIcons.push_back(IconInfo(icon.asset, icon.action, currentTopX, iconRelativeY));
-                currentTopX += ICON_WIDTH + ICON_SPACING;
+        auto layoutRow = [&](const std::array<IconInfo, MAX_ICONS_PER_ROW>& src, uint8_t srcCount,
+                             std::array<IconInfo, MAX_ICONS_PER_ROW>& dst, uint8_t& dstCount) {
+            if (srcCount == 0) return;
+            int totalWidth = srcCount * ICON_WIDTH + (srcCount - 1) * ICON_SPACING;
+            int currentX = (screenWidth - totalWidth) / 2;
+            for (uint8_t i = 0; i < srcCount; ++i) {
+                dst[dstCount++] = IconInfo(src[i].asset, src[i].action, currentX, iconRelativeY);
+                currentX += ICON_WIDTH + ICON_SPACING;
             }
-        }
-
-        if (!tempBottom.empty()) {
-             int totalBottomWidth = tempBottom.size() * ICON_WIDTH + (tempBottom.size() - 1) * ICON_SPACING;
-             int startBottomX = (screenWidth - totalBottomWidth) / 2;
-             int currentBottomX = startBottomX;
-             for (const auto& icon : tempBottom) {
-                 _bottomIcons.push_back(IconInfo(icon.asset, icon.action, currentBottomX, iconRelativeY));
-                 currentBottomX += ICON_WIDTH + ICON_SPACING;
-             }
-        }
+        };
+        layoutRow(tempTop, tempTopCount, _topIcons, _topIconCount);
+        layoutRow(tempBottom, tempBottomCount, _bottomIcons, _bottomIconCount);
     }
     selectDefaultIcon();
 }
@@ -134,18 +118,16 @@ void IconMenuManager::update() {
 
 void IconMenuManager::drawRow(MenuRowType rowType, int menuBaseScreenY) {
     if (!_renderer) return;
-    const std::vector<IconInfo>* iconsToDraw = nullptr;
+    std::span<const IconInfo> iconsToDraw;
     if (rowType == ROW_TOP) {
-        iconsToDraw = &_topIcons;
+        iconsToDraw = std::span<const IconInfo>(_topIcons.data(), _topIconCount);
     } else if (rowType == ROW_BOTTOM) {
-        iconsToDraw = &_bottomIcons;
+        iconsToDraw = std::span<const IconInfo>(_bottomIcons.data(), _bottomIconCount);
     } else {
         return; 
     }
 
-    if (!iconsToDraw) return;
-
-    for (const auto& icon : *iconsToDraw) {
+    for (const auto& icon : iconsToDraw) {
         if (icon.asset) {
             // Subtract getYOffset() to prevent double Y-offset application in AssetDrawer
             int relativeMenuY = menuBaseScreenY - _renderer->getYOffset();
@@ -153,15 +135,15 @@ void IconMenuManager::drawRow(MenuRowType rowType, int menuBaseScreenY) {
         }
     }
 
-    if (_selectedRow == rowType && _selectedIconIndex >=0 && _selectedIconIndex < (int)iconsToDraw->size()) {
-        drawSelectionBoxForIcon((*iconsToDraw)[_selectedIconIndex], menuBaseScreenY);
+    if (_selectedRow == rowType && _selectedIconIndex >= 0 && _selectedIconIndex < static_cast<int>(iconsToDraw.size())) {
+        drawSelectionBoxForIcon(iconsToDraw[_selectedIconIndex], menuBaseScreenY);
     }
 }
 
 
 IconAction IconMenuManager::handleInput(MenuInputKey key) { 
     IconAction triggeredAction = IconAction::NONE;
-    if (_topIcons.empty() && _bottomIcons.empty()) { _selectedRow = ROW_NONE; _selectedIconIndex = -1; return IconAction::NONE; }
+    if (_topIconCount == 0 && _bottomIconCount == 0) { _selectedRow = ROW_NONE; _selectedIconIndex = -1; return IconAction::NONE; }
     
     bool selectionJustActivated = (_selectedRow == ROW_NONE);
     if (selectionJustActivated && (key == MenuInputKey::LEFT || key == MenuInputKey::RIGHT || key == MenuInputKey::SELECT)) {
@@ -172,45 +154,34 @@ IconAction IconMenuManager::handleInput(MenuInputKey key) {
             case MenuInputKey::LEFT:
                 if (_selectedRow == ROW_TOP) { 
                     if (_selectedIconIndex > 0) { _selectedIconIndex--; } 
-                    else { 
-                        if (!_bottomIcons.empty()) { _selectedRow = ROW_BOTTOM; _selectedIconIndex = _bottomIcons.size() - 1; } 
-                        else { _selectedIconIndex = _topIcons.empty() ? -1 : _topIcons.size() - 1; } 
-                    }
+                    else if (_bottomIconCount > 0) { _selectedRow = ROW_BOTTOM; _selectedIconIndex = _bottomIconCount - 1; }
+                    else { _selectedIconIndex = (_topIconCount == 0) ? -1 : _topIconCount - 1; }
                 } else { 
                     if (_selectedIconIndex > 0) { _selectedIconIndex--; } 
-                    else { 
-                        if (!_topIcons.empty()) { _selectedRow = ROW_TOP; _selectedIconIndex = _topIcons.size() - 1; } 
-                        else { _selectedIconIndex = _bottomIcons.empty() ? -1 : _bottomIcons.size() - 1; } 
-                    }
+                    else if (_topIconCount > 0) { _selectedRow = ROW_TOP; _selectedIconIndex = _topIconCount - 1; }
+                    else { _selectedIconIndex = (_bottomIconCount == 0) ? -1 : _bottomIconCount - 1; }
                 }
                 break;
             case MenuInputKey::RIGHT:
-                 if (_selectedRow == ROW_TOP) { 
-                     const std::vector<IconInfo>& currentIcons = _topIcons; 
-                     if (!currentIcons.empty() && _selectedIconIndex < (int)currentIcons.size() - 1) { _selectedIconIndex++; } 
-                     else { 
-                         if (!_bottomIcons.empty()) { _selectedRow = ROW_BOTTOM; _selectedIconIndex = 0; } 
-                         else { _selectedIconIndex = 0; } 
-                     }
-                 } else { 
-                     const std::vector<IconInfo>& currentIcons = _bottomIcons; 
-                     if (!currentIcons.empty() && _selectedIconIndex < (int)currentIcons.size() - 1) { _selectedIconIndex++; } 
-                     else { 
-                         if (!_topIcons.empty()) { _selectedRow = ROW_TOP; _selectedIconIndex = 0; } 
-                         else { _selectedIconIndex = 0; } 
-                     }
-                 }
+                if (_selectedRow == ROW_TOP) {
+                    if (_topIconCount > 0 && _selectedIconIndex < static_cast<int>(_topIconCount) - 1) { _selectedIconIndex++; }
+                    else if (_bottomIconCount > 0) { _selectedRow = ROW_BOTTOM; _selectedIconIndex = 0; }
+                    else { _selectedIconIndex = 0; }
+                } else {
+                    if (_bottomIconCount > 0 && _selectedIconIndex < static_cast<int>(_bottomIconCount) - 1) { _selectedIconIndex++; }
+                    else if (_topIconCount > 0) { _selectedRow = ROW_TOP; _selectedIconIndex = 0; }
+                    else { _selectedIconIndex = 0; }
+                }
                 break;
             case MenuInputKey::SELECT: {
-                    const std::vector<IconInfo>* currentIconsPtr = nullptr;
-                    if (_selectedRow == ROW_TOP && !_topIcons.empty() && _selectedIconIndex >= 0 && _selectedIconIndex < (int)_topIcons.size()) { 
-                        currentIconsPtr = &_topIcons; 
-                    } else if (_selectedRow == ROW_BOTTOM && !_bottomIcons.empty() && _selectedIconIndex >= 0 && _selectedIconIndex < (int)_bottomIcons.size()) { 
-                        currentIconsPtr = &_bottomIcons; 
+                    const IconInfo* selectedIcon = nullptr;
+                    if (_selectedRow == ROW_TOP && _selectedIconIndex >= 0 && _selectedIconIndex < static_cast<int>(_topIconCount)) {
+                        selectedIcon = &_topIcons[_selectedIconIndex];
+                    } else if (_selectedRow == ROW_BOTTOM && _selectedIconIndex >= 0 && _selectedIconIndex < static_cast<int>(_bottomIconCount)) {
+                        selectedIcon = &_bottomIcons[_selectedIconIndex];
                     }
-                    if (currentIconsPtr) { 
-                        const auto& icon = (*currentIconsPtr)[_selectedIconIndex]; 
-                        triggeredAction = icon.action; 
+                    if (selectedIcon) { 
+                        triggeredAction = selectedIcon->action; 
                         debugPrintf(DebugFeature::SCENES, "IconMenuManager: Icon selected, returning action %d\r\n", (int)triggeredAction); 
                     } else { 
                         debugPrintf(DebugFeature::SCENES, "IconMenuManager: Select pressed but no valid icon selected (Row: %d, Idx: %d).\r\n", _selectedRow, _selectedIconIndex); 
@@ -242,7 +213,7 @@ void IconMenuManager::resetSelectionTimeout() {
 }
 
 void IconMenuManager::selectDefaultIcon() { 
-    if (!_topIcons.empty()) { _selectedRow = ROW_TOP; _selectedIconIndex = 0; }
-    else if (!_bottomIcons.empty()) { _selectedRow = ROW_BOTTOM; _selectedIconIndex = 0; }
+    if (_topIconCount > 0) { _selectedRow = ROW_TOP; _selectedIconIndex = 0; }
+    else if (_bottomIconCount > 0) { _selectedRow = ROW_BOTTOM; _selectedIconIndex = 0; }
     else { _selectedRow = ROW_NONE; _selectedIconIndex = -1; }
 }

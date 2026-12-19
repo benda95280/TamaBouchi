@@ -2,8 +2,9 @@
 #ifndef ICON_MENU_MANAGER_H
 #define ICON_MENU_MANAGER_H
 
-#include <vector>
-#include <memory> 
+#include <array>
+#include <cstdint>
+#include <span>
 #include "../../Graphics.h" 
 #include "IconInfo.h" 
 
@@ -51,20 +52,22 @@ public:
     void drawRow(MenuRowType rowType, int menuBaseScreenY);
 
     MenuRowType getSelectedRow() const { return _selectedRow; }
-    int getSelectedIconIndex() const { return _selectedIconIndex; }
 
 
 private:
+    static constexpr size_t MAX_ICONS_PER_ROW = 5;
+
     Renderer* _renderer;
     const GameStats* _gameStats; 
 
-    std::vector<IconInfo> _topIcons;
-    std::vector<IconInfo> _bottomIcons;
+    std::array<IconInfo, MAX_ICONS_PER_ROW> _topIcons{};
+    std::array<IconInfo, MAX_ICONS_PER_ROW> _bottomIcons{};
+    uint8_t _topIconCount = 0;
+    uint8_t _bottomIconCount = 0;
     MenuRowType _selectedRow;
     int _selectedIconIndex;
     unsigned long _selectionTimeoutCounter;
 
-    void drawIcon(int screenX, int screenY, const unsigned char* bitmap); 
     void drawSelectionBoxForIcon(const IconInfo& icon, int menuBaseScreenY);
     void resetSelectionTimeout();
     void selectDefaultIcon();

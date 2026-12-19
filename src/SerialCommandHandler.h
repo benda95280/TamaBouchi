@@ -25,14 +25,23 @@ public:
 
     void init();
     void handleSerialInput();
-    void processSerialCommand(const char* command);
+    void processSerialCommand(std::string_view command);
+    inline void processSerialCommand(const char* command) {
+        processSerialCommand(command ? std::string_view(command) : std::string_view{});
+    }
+
+    // Flash-resident command list metadata for WebSerial Tab autocomplete
+    static constexpr size_t getCommandCount() { return NUM_COMMANDS; }
+    static const char* getCommandName(size_t index);
 
 private:
     GameContext& _context;
 
     char _commandBuffer[128];
     int _commandLen = 0;
-    bool _commandComplete = false;
+    portMUX_TYPE _promptMux = portMUX_INITIALIZER_UNLOCKED;
+
+    static void redrawPromptCallback(void* ctx, HardwareSerial& out);
 
     // Command handler function pointer type (no heap/state overhead)
     using CommandHandler = void (SerialCommandHandler::*)(std::string_view args);
@@ -43,10 +52,7 @@ private:
     };
 
     static constexpr size_t NUM_COMMANDS = 36;
-    std::array<CmdEntry, NUM_COMMANDS> _commandList;
-
-    // Initialize the command map
-    void initCommandList();
+    static const CmdEntry (&commandTable())[NUM_COMMANDS];
 
     // Individual command handlers
     void handleHelp(std::string_view args);
@@ -96,7 +102,6 @@ private:
     void printSystemInfo();
 
     static void splitArgs(std::string_view args, std::string_view& arg1, std::string_view& arg2);
-    static void parseFeatureString(std::string_view args, char* outBuf, size_t maxLen);
 
     // Helper for case-insensitive string_view comparison
     static bool iequals(std::string_view a, std::string_view b);

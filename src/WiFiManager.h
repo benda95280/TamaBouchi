@@ -43,7 +43,6 @@ public:
 
     void enableWiFi(bool enable);
     [[nodiscard]] bool isWiFiEnabledByUser() const { return _wifiEnabledByUser; }
-    void handleWiFi(); // renamed from handleOTA to handleWiFi if needed, but keeping handleOTA for now
     void handleOTA();
 
     void setEmergencyMode(bool emergencyMode) { _emergencyMode = emergencyMode; }
@@ -63,14 +62,16 @@ private:
     bool _emergencyMode = false;
     uint8_t _failedConnectionAttempts = 0;
     static const uint8_t MAX_WIFI_ATTEMPTS = 5;
+    unsigned long _nextRetryMillis = 0;
+    static constexpr unsigned long WIFI_RETRY_BACKOFF_MS = 60000UL;
 
     AsyncWebServer* _server = nullptr;
     U8G2* _u8g2 = nullptr;
 
+    mutable portMUX_TYPE _otaMux = portMUX_INITIALIZER_UNLOCKED;
     bool _otaInProgress = false;
     uint8_t _otaProgress = 0;
     bool _otaNeedsDraw = false; // NEW: To safely trigger drawing on the main thread
-    unsigned long _ota_progress_millis = 0;
     uint8_t _lastReportedProgress = 255; // NEW: To throttle logs
 
     OTAState _otaState = OTAState::IDLE;
@@ -81,10 +82,8 @@ private:
 
     static WiFiManager* _instance;
 
-    static void WiFiGotIPWrapper(WiFiEvent_t event, WiFiEventInfo_t info);
     static void WiFiEventWrapper(WiFiEvent_t event, WiFiEventInfo_t info);
 
-    void handleWiFiGotIP(WiFiEvent_t event, WiFiEventInfo_t info);
     void handleWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info);
     void drawUpdateScreen(const char* message, int progress);
     void loadCredentials();
@@ -94,6 +93,11 @@ private:
     void handleUpdateEnd(bool success);
     void handleUpdateProgress(uint32_t current, uint32_t final);
     void handleUpdateError(const char* errorMsg);
+
+    static constexpr const char* OTA_AUTH_USERNAME = "admin";
+    static constexpr const char* OTA_AUTH_REALM = "TamaBouchi OTA";
+    [[nodiscard]] bool isOTAAuthorized(const AsyncWebServerRequest* request) const;
+    [[nodiscard]] bool ensureOTAAuthorized(AsyncWebServerRequest* request) const;
 };
 
 #endif // WIFI_MANAGER_H

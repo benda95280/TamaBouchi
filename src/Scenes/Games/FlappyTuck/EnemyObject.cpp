@@ -3,15 +3,15 @@
 EnemyObject::EnemyObject()
     : GameObjectBase(), _vx(0), _vy(0), _type(EnemyType::FLYING_BIRD) {}
 
-EnemyObject::EnemyObject(float x, float y, EnemyType type, const GraphicAssetData* asset)
+EnemyObject::EnemyObject(float initX, float y, EnemyType type, const GraphicAssetData* asset)
     : GameObjectBase(), _vx(0), _vy(0), _type(type) {
-    _x = x;
+    _x = initX;
     _y = y;
     _asset = asset;
 }
 
-void EnemyObject::spawn(float x, float y, EnemyType type, const GraphicAssetData* asset) {
-    _x = x;
+void EnemyObject::spawn(float spawnX, float y, EnemyType type, const GraphicAssetData* asset) {
+    _x = spawnX;
     _y = y;
     _vx = 0;
     _vy = 0;

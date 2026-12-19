@@ -18,18 +18,9 @@
 #include "../../GlobalMappings.h"
 
 _1AwakeningSparkScene::_1AwakeningSparkScene() {
-    _noise.SetNoiseType(FastNoiseLite::NoiseType_OpenSimplex2S);
-    _noise.SetFrequency(0.035f);
-    _noise.SetFractalType(FastNoiseLite::FractalType_FBm);
-    _noise.SetFractalOctaves(2);
-    _noise.SetFractalLacunarity(2.0f);
-    _noise.SetFractalGain(0.5f);
     _pulseNoise.SetNoiseType(FastNoiseLite::NoiseType_Perlin);
     _pulseNoise.SetFrequency(0.2f);
     _pulseNoise.SetSeed(random(0,10000));
-    _badQuantaWaveNoise.SetNoiseType(FastNoiseLite::NoiseType_OpenSimplex2);
-    _badQuantaWaveNoise.SetFrequency(0.3f);
-    _badQuantaWaveNoise.SetSeed(random(0,5000));
     debugPrint(DebugFeature::SCENES, "_1AwakeningSparkScene constructor");
 }
 
@@ -41,23 +32,28 @@ void _1AwakeningSparkScene::onSceneInit() {
     debugPrint(DebugFeature::SCENES, "_1AwakeningSparkScene::init");
 
     // Pre-compute noise map for performance
-    _noiseCache.precompute(_noise);
+    {
+        FastNoiseLite nebulaNoise;
+        nebulaNoise.SetNoiseType(FastNoiseLite::NoiseType_OpenSimplex2S);
+        nebulaNoise.SetFrequency(0.035f);
+        nebulaNoise.SetFractalType(FastNoiseLite::FractalType_FBm);
+        nebulaNoise.SetFractalOctaves(2);
+        nebulaNoise.SetFractalLacunarity(2.0f);
+        nebulaNoise.SetFractalGain(0.5f);
+        _noiseCache.precompute(nebulaNoise);
+    }
 }
 
 void _1AwakeningSparkScene::registerSceneInputs() {
-    registerInput(EDGE_Button::LEFT, EDGE_Event::PRESS, [this](){ this->onButton1Press(); }, DLG_KEY_UP);
-    registerInput(EDGE_Button::UP, EDGE_Event::PRESS, [this](){ this->onButton1Press(); }, DLG_KEY_UP);
-    registerInput(EDGE_Button::LEFT, EDGE_Event::RELEASE, [this](){ this->onButton1Release(); });
-    registerInput(EDGE_Button::UP, EDGE_Event::RELEASE, [this](){ this->onButton1Release(); });
-    registerInput(EDGE_Button::RIGHT, EDGE_Event::CLICK,[this](){ this->onButton2Click(); }, DLG_KEY_DOWN);
-    registerInput(EDGE_Button::DOWN, EDGE_Event::CLICK, [this](){ this->onButton2Click(); }, DLG_KEY_DOWN);
-    registerInput(EDGE_Button::OK, EDGE_Event::CLICK,[this](){ this->onButton3Click(); });
-    registerInput(EDGE_Button::OK, EDGE_Event::LONG_PRESS,[](){}, DLG_KEY_CANCEL);
+    registerDualInput(EDGE_Button::LEFT, EDGE_Button::UP, EDGE_Event::PRESS, [this](){ this->onButton1Press(); }, DLG_KEY_UP);
+    registerDualInput(EDGE_Button::LEFT, EDGE_Button::UP, EDGE_Event::RELEASE, [this](){ this->onButton1Release(); });
+    registerDualInput(EDGE_Button::RIGHT, EDGE_Button::DOWN, EDGE_Event::CLICK, [this](){ this->onButton2Click(); }, DLG_KEY_DOWN);
+    registerInput(EDGE_Button::OK, EDGE_Event::CLICK, [this](){ this->onButton3Click(); });
+    registerCancelLongPress();
 }
 
 void _1AwakeningSparkScene::onSceneEnter() {
     debugPrint(DebugFeature::SCENES, "_1AwakeningSparkScene::onEnter");
-    _startTime = millis();
     _instructionsShown = false;
     _sparkIsInNebula = false;
     _currentDifficultyLevel = 0;
@@ -70,20 +66,18 @@ void _1AwakeningSparkScene::onSceneEnter() {
     _noiseOffsetX = random(0, 1000) / 10.0f; _noiseOffsetY = random(0, 1000) / 10.0f;
 
     for(int i=0; i < MAX_QUANTA; ++i) { _quantaPool[i].active = false; _quantaPool[i].clusterId = -1; _quantaPool[i].isClusterLead = false; }
-    _potentialClusters.clear(); 
-    _potentialClusters.reserve(MAX_POTENTIAL_CLUSTERS);
+    _potentialClusterCount = 0;
     _nextClusterId = 0;
     _lastQuantaSpawnTime = millis(); for(int i=0; i<5; ++i) spawnQuanta();
     for(int i=0; i < MAX_BAD_QUANTA; ++i) { _badQuantaPool[i].active = false; }
     _lastBadQuantaSpawnTime = millis() + BAD_QUANTA_BASE_MIN_SPAWN_INTERVAL_MS;
     if (getParticleSystem()) getParticleSystem()->reset();
-    if (getDialogBox()) {
-        getDialogBox()->show();
-        getDialogBox()->addText(loc(StringKey::PREQUEL_STAGE1_INST_LINE1)).addText("\n")
-                    .addText(loc(StringKey::PREQUEL_STAGE1_INST_LINE2)).addText("\n")
-                    .addText(loc(StringKey::PREQUEL_STAGE1_INST_LINE3)).addText("\n")
-                    .addText(loc(StringKey::PREQUEL_STAGE1_INST_LINE4));
-    } else { _instructionsShown = true; }
+    showInstructionLines({
+        StringKey::PREQUEL_STAGE1_INST_LINE1,
+        StringKey::PREQUEL_STAGE1_INST_LINE2,
+        StringKey::PREQUEL_STAGE1_INST_LINE3,
+        StringKey::PREQUEL_STAGE1_INST_LINE4
+    });
 }
 
 void _1AwakeningSparkScene::onSceneExit() {
@@ -186,18 +180,22 @@ void _1AwakeningSparkScene::updateClustering(unsigned long currentTime) {
             float dx = _quantaPool[i].x - _quantaPool[j].x; float dy = _quantaPool[i].y - _quantaPool[j].y;
             float distSq = dx * dx + dy * dy; float touchRadius = _quantaPool[i].actualRadius + _quantaPool[j].actualRadius + 1.0f;
             bool alreadyTracking = false;
-            for (const auto& pc : _potentialClusters) { if ((pc.q1_idx == i && pc.q2_idx == j) || (pc.q1_idx == j && pc.q2_idx == i)) { alreadyTracking = true; break; } }
-            if (distSq < touchRadius * touchRadius && !alreadyTracking) { _potentialClusters.push_back({.q1_idx = i, .q2_idx = j, .overlapStartTime = currentTime}); }
+            for (uint8_t pcIdx = 0; pcIdx < _potentialClusterCount; ++pcIdx) {
+                const auto& pc = _potentialClusters[pcIdx];
+                if ((pc.q1_idx == i && pc.q2_idx == j) || (pc.q1_idx == j && pc.q2_idx == i)) { alreadyTracking = true; break; }
+            }
+            if (distSq < touchRadius * touchRadius && !alreadyTracking && _potentialClusterCount < MAX_POTENTIAL_CLUSTERS) {
+                _potentialClusters[_potentialClusterCount++] = {.q1_idx = static_cast<uint8_t>(i), .q2_idx = static_cast<uint8_t>(j), .overlapStartTime = currentTime};
+            }
         }
     }
-    for (size_t i = 0; i < _potentialClusters.size(); ) {
-        int q1_idx = _potentialClusters[i].q1_idx; 
-        int q2_idx = _potentialClusters[i].q2_idx;
+    for (uint8_t i = 0; i < _potentialClusterCount; ) {
+        uint8_t q1_idx = _potentialClusters[i].q1_idx; 
+        uint8_t q2_idx = _potentialClusters[i].q2_idx;
 
         if (!_quantaPool[q1_idx].active || !_quantaPool[q2_idx].active || 
             _quantaPool[q1_idx].clusterId != -1 || _quantaPool[q2_idx].clusterId != -1) {
-            _potentialClusters[i] = _potentialClusters.back();
-            _potentialClusters.pop_back();
+            _potentialClusters[i] = _potentialClusters[--_potentialClusterCount];
             continue;
         }
 
@@ -207,8 +205,7 @@ void _1AwakeningSparkScene::updateClustering(unsigned long currentTime) {
         float touchRadius = _quantaPool[q1_idx].actualRadius + _quantaPool[q2_idx].actualRadius + 1.0f;
 
         if (distSq >= touchRadius * touchRadius) { 
-            _potentialClusters[i] = _potentialClusters.back();
-            _potentialClusters.pop_back();
+            _potentialClusters[i] = _potentialClusters[--_potentialClusterCount];
             continue; 
         }
 
@@ -217,10 +214,9 @@ void _1AwakeningSparkScene::updateClustering(unsigned long currentTime) {
             _quantaPool[q2_idx].clusterId = _nextClusterId; _quantaPool[q2_idx].isClusterLead = false;
             _quantaPool[q2_idx].targetClusterOffsetX = _quantaPool[q2_idx].x - _quantaPool[q1_idx].x;
             _quantaPool[q2_idx].targetClusterOffsetY = _quantaPool[q2_idx].y - _quantaPool[q1_idx].y;
-            debugPrintf(DebugFeature::SCENES, "Cluster formed (ID %d) between Quanta %d and %d\r\n", _nextClusterId, q1_idx, q2_idx);
+            debugPrintf(DebugFeature::SCENES, "Cluster formed (ID %d) between Quanta %u and %u\r\n", _nextClusterId, q1_idx, q2_idx);
             _nextClusterId++; 
-            _potentialClusters[i] = _potentialClusters.back();
-            _potentialClusters.pop_back();
+            _potentialClusters[i] = _potentialClusters[--_potentialClusterCount];
         } else { 
             i++; 
         }
@@ -246,7 +242,8 @@ void _1AwakeningSparkScene::checkQuantaCollection() {
                         }
                     }
                     energyGain *= (1.0f + (clusterMembersAbsorbed -1) * CLUSTER_BONUS_MULTIPLIER); 
-                    debugPrintf(DebugFeature::SCENES, "Cluster (ID %d) absorbed, %d members, total energy gain: %.1f\r\n", _quantaPool[i].clusterId, clusterMembersAbsorbed, energyGain);
+                    debugPrintf(DebugFeature::SCENES, "Cluster (ID %d) absorbed, %d members, total energy gain: %.1f\r\n",
+                                _quantaPool[i].clusterId, clusterMembersAbsorbed, static_cast<double>(energyGain));
 
                 } else if (_quantaPool[i].clusterId != -1 && !_quantaPool[i].isClusterLead) { continue; } 
                 else { _quantaPool[i].active = false; }
@@ -255,10 +252,12 @@ void _1AwakeningSparkScene::checkQuantaCollection() {
                 newDifficultyLevel = std::min(4, newDifficultyLevel);
                 if (newDifficultyLevel > _currentDifficultyLevel) {
                     _currentDifficultyLevel = newDifficultyLevel;
-                    debugPrintf(DebugFeature::SCENES, "Difficulty Increased to Level %d (%.1f / %.1f)\r\n", _currentDifficultyLevel, _sparkEnergy, ENERGY_TO_COLLECT);
+                    debugPrintf(DebugFeature::SCENES, "Difficulty Increased to Level %d (%.1f / %.1f)\r\n",
+                                _currentDifficultyLevel, static_cast<double>(_sparkEnergy), static_cast<double>(ENERGY_TO_COLLECT));
 
                 }
-                debugPrintf(DebugFeature::SCENES, "Energy collected! Current: %.1f / %.1f\r\n", _sparkEnergy, ENERGY_TO_COLLECT);
+                debugPrintf(DebugFeature::SCENES, "Energy collected! Current: %.1f / %.1f\r\n",
+                            static_cast<double>(_sparkEnergy), static_cast<double>(ENERGY_TO_COLLECT));
 
                 if (_sparkEnergy >= ENERGY_TO_COLLECT) { completeStage(); return; }
             }
@@ -314,10 +313,24 @@ void _1AwakeningSparkScene::onSceneDraw(Renderer& renderer) {
     int shiftY = (int)(_noiseOffsetY * 50.0f);
 
     FastDraw::init(u8g2);
-    for (int y = 0; y < renderer.getHeight(); y += 2) {
-        for (int x = 0; x < renderer.getWidth(); x += 2) {
-            if (_noiseCache.get((x / 2) + shiftX, (y / 2) + shiftY) > 184) { 
-                FastDraw::drawPixel(renderOffsetX + x, renderOffsetY + y, DrawMode::Solid); 
+    const int fbW = FastDraw::getWidth();
+    const int fbH = FastDraw::getHeight();
+    if (FastDraw::getBuffer()) {
+        const int rW = renderer.getWidth();
+        const int rH = renderer.getHeight();
+        for (int y = 0; y < rH; y += 2) {
+            const int drawY = renderOffsetY + y;
+            if (drawY < 0 || drawY >= fbH) continue;
+            uint8_t mask = 0;
+            uint8_t* rowBase = FastDraw::getRowPtrAndMask(drawY, mask) + (fbW - 1);
+            const int noiseY = (y >> 1) + shiftY;
+            for (int x = 0; x < rW; x += 2) {
+                if (_noiseCache.get((x >> 1) + shiftX, noiseY) > 184) {
+                    const int drawX = renderOffsetX + x;
+                    if (drawX >= 0 && drawX < fbW) {
+                        rowBase[-drawX] |= mask;
+                    }
+                }
             }
         }
     }
@@ -405,7 +418,8 @@ void _1AwakeningSparkScene::applyPulseToBackground() {
     _baseBackgroundScrollSpeedY = TrigUtils::fastSin(angle) * currentSpeed * speedMultiplier;
     _baseBackgroundScrollSpeedX = std::max(-0.008f, std::min(0.008f, _baseBackgroundScrollSpeedX));
     _baseBackgroundScrollSpeedY = std::max(-0.008f, std::min(0.008f, _baseBackgroundScrollSpeedY));
-    debugPrintf(DebugFeature::SCENES, "Pulse changed bg scroll vector: new base dx:%.4f, dy:%.4f\r\n", _baseBackgroundScrollSpeedX, _baseBackgroundScrollSpeedY);
+    debugPrintf(DebugFeature::SCENES, "Pulse changed bg scroll vector: new base dx:%.4f, dy:%.4f\r\n",
+                static_cast<double>(_baseBackgroundScrollSpeedX), static_cast<double>(_baseBackgroundScrollSpeedY));
 }
 
 void _1AwakeningSparkScene::onButton1Press() {
@@ -439,7 +453,8 @@ void _1AwakeningSparkScene::onButton3Click() {
     }
     
     _sparkEnergy -= PULSE_ENERGY_COST;
-    debugPrintf(DebugFeature::SCENES, "PrequelS1: Button 3 (Pulse) CLICKED. Energy: %.1f (-%.1f)\r\n", _sparkEnergy, PULSE_ENERGY_COST);
+    debugPrintf(DebugFeature::SCENES, "PrequelS1: Button 3 (Pulse) CLICKED. Energy: %.1f (-%.1f)\r\n",
+                static_cast<double>(_sparkEnergy), static_cast<double>(PULSE_ENERGY_COST));
     if (!_isPulsing) { _isPulsing = true; _pulseAnimStartTime = millis(); _pulseNoise.SetSeed(random(0,10000)); applyPulseToBackground(); }
     const float PULSE_PUSH_RADIUS = PULSE_MAX_RADIUS * 0.85f; const float PULSE_STRENGTH = 6.5f;
     
@@ -516,7 +531,9 @@ void _1AwakeningSparkScene::spawnBadQuanta() {
             else if (sizeRoll < 85) { _badQuantaPool[i].health = 2; _badQuantaPool[i].radius = 2.0f; }
             else { _badQuantaPool[i].health = 3; _badQuantaPool[i].radius = 2.5f; }
             _badQuantaPool[i].spawnTime = millis(); _badQuantaPool[i].waveAnimationTime = random(0, 1000);
-            debugPrintf(DebugFeature::SCENES, "Spawned Bad Quanta %d (Health: %d, Radius: %.1f) at %.1f, %.1f\r\n", i, _badQuantaPool[i].health, _badQuantaPool[i].radius, _badQuantaPool[i].x, _badQuantaPool[i].y);
+            debugPrintf(DebugFeature::SCENES, "Spawned Bad Quanta %d (Health: %d, Radius: %.1f) at %.1f, %.1f\r\n",
+                        i, _badQuantaPool[i].health, static_cast<double>(_badQuantaPool[i].radius),
+                        static_cast<double>(_badQuantaPool[i].x), static_cast<double>(_badQuantaPool[i].y));
             break;
         }
     }
@@ -554,7 +571,8 @@ void _1AwakeningSparkScene::updateBadQuanta(unsigned long currentTime) {
                 _sparkEnergy -= BAD_QUANTA_ENERGY_DRAIN; _sparkEnergy = std::max(0.0f, _sparkEnergy);
                 _badQuantaPool[i].health--; _badQuantaPool[i].radius = std::max(1.0f, _badQuantaPool[i].radius - 0.5f);
                 triggerScreenShake(); 
-                debugPrintf(DebugFeature::SCENES, "Spark hit by Bad Quanta %d! Energy: %.1f. Bad Quanta Health: %d\r\n", i, _sparkEnergy, _badQuantaPool[i].health);
+                debugPrintf(DebugFeature::SCENES, "Spark hit by Bad Quanta %d! Energy: %.1f. Bad Quanta Health: %d\r\n",
+                            i, static_cast<double>(_sparkEnergy), _badQuantaPool[i].health);
                 if (_badQuantaPool[i].health <= 0) {
                     _badQuantaPool[i].active = false; debugPrintf(DebugFeature::SCENES, "Bad quanta %d destroyed by collision!\r\n", i);
                 } else {
@@ -595,9 +613,4 @@ void _1AwakeningSparkScene::triggerAbsorbEffect(float x, float y, int size) {
 void _1AwakeningSparkScene::completeStage() {
     debugPrint(DebugFeature::SCENES, "_1AwakeningSparkScene: Stage 1 Complete!");
     PrequelSceneBase::completeStage(PrequelStage::STAGE_1_AWAKENING_COMPLETE, 50, "PREQUEL_STAGE_2");
-}
-
-void _1AwakeningSparkScene::onStageComplete() {
-    // Stage-specific completion logic can be added here if needed
-    debugPrint(DebugFeature::SCENES, "Prequel Stage 1 onStageComplete called.");
 }

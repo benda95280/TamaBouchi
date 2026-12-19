@@ -7,7 +7,6 @@
 IdleAnimationController::IdleAnimationController()
     : _renderer(nullptr), _characterManager(nullptr), _pathGenerator(nullptr), _rng(nullptr),
       _snoozeState(SnoozeStateInternal::NONE), _snoozeFrameEndTime(0),
-      _snoozeBitmap1(nullptr), _snoozeBitmap2(nullptr),
       _activeAnimType(CurrentIdleAnimType::NONE)
 {
 }
@@ -34,8 +33,6 @@ void IdleAnimationController::reset()
 {
     _currentAnimator.reset();
     _snoozeState = SnoozeStateInternal::NONE;
-    _snoozeBitmap1 = nullptr;
-    _snoozeBitmap2 = nullptr;
     _activeAnimType = CurrentIdleAnimType::NONE;
     debugPrint(DebugFeature::SCENES, "IdleAnimationController reset.");
 }
@@ -113,16 +110,6 @@ bool IdleAnimationController::triggerSnoozeAnimation(unsigned long currentTime, 
         _snoozeState = SnoozeStateInternal::NONE;
         return false;
     }
-    if (_rng ? (_rng->next(0, 2) == 0) : (random(0, 2) == 0))
-    {
-        _snoozeBitmap1 = asset1.bitmap;
-        _snoozeBitmap2 = asset2.bitmap;
-    }
-    else
-    {
-        _snoozeBitmap1 = asset2.bitmap;
-        _snoozeBitmap2 = asset1.bitmap;
-    }
     _activeAnimType = CurrentIdleAnimType::SNOOZE;
     debugPrintf(DebugFeature::SCENES, "IdleAnimCtrl: Starting SNOOZE sequence until %lu (frame 1)\r\n", _snoozeFrameEndTime);
     return true;
@@ -155,9 +142,14 @@ bool IdleAnimationController::triggerLeanAnimation(unsigned long currentTime, in
         debugPrint(DebugFeature::SCENES, "IdleAnimCtrl Error: Cannot start LEAN anim - missing assets.");
         return false;
     }
-    debugPrintf(DebugFeature::SCENES, "IdleAnimCtrl: Starting LEAN animation (Offset: %d, Angle: %.1f)\r\n", leanOffsetX, leanAngle);
+    debugPrintf(DebugFeature::SCENES, "IdleAnimCtrl: Starting LEAN animation (Offset: %d, Angle: %.1f)\r\n",
+                leanOffsetX, static_cast<double>(leanAngle));
+    // AssetDrawer::drawTransformed anchors the pivot (width/2, height) at (centerX, centerY),
+    // so convert top-left (targetX, targetY) to the egg's bottom-center screen coordinate.
+    int pivotScreenX = targetX + (asset->width / 2);
+    int pivotScreenY = targetY + asset->height;
     _currentAnimator.start(asset,
-                        targetX, targetY, targetX + leanOffsetX, targetY, LEAN_DURATION_MS,
+                        pivotScreenX, pivotScreenY, pivotScreenX + leanOffsetX, pivotScreenY, LEAN_DURATION_MS,
                         0.0f, leanAngle, PIVOT_CENTER, static_cast<float>(asset->height),
                         true, LEAN_REVERSE_DELAY_MS);
     _activeAnimType = CurrentIdleAnimType::LEAN;
@@ -173,7 +165,7 @@ bool IdleAnimationController::triggerPathAnimation(unsigned long currentTime)
         return false;
     }
 
-    std::vector<PathPoint> generatedPath;
+    FixedPath generatedPath;
     unsigned long estimatedDuration;
     PathGenConfig config{
         .minPoints = 3,
@@ -221,7 +213,7 @@ bool IdleAnimationController::triggerPathAnimation(unsigned long currentTime)
     }
     _currentAnimator.start(spriteAsset,
                         estimatedDuration, true, 1);
-    _currentAnimator.setGeneratedPath(std::move(generatedPath));
+    _currentAnimator.setGeneratedPath(generatedPath);
     _activeAnimType = CurrentIdleAnimType::PATH;
     return true;
 }
@@ -248,8 +240,6 @@ bool IdleAnimationController::update(unsigned long currentTime)
             else
             { 
                 _snoozeState = SnoozeStateInternal::NONE;
-                _snoozeBitmap1 = nullptr;
-                _snoozeBitmap2 = nullptr;
                 _activeAnimType = CurrentIdleAnimType::NONE;
                 return false; 
             }

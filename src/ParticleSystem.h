@@ -1,7 +1,6 @@
 #ifndef PARTICLE_SYSTEM_H
 #define PARTICLE_SYSTEM_H
 
-#include <vector>
 #include <Arduino.h>
 #include "Renderer.h"
 #include <U8g2lib.h>
@@ -65,6 +64,7 @@ private:
     FastRNG* _rng;
 
     int findInactiveParticle();
+    Particle* initParticleBase(float x, float y, float vx, float vy, unsigned long lifetimeMs, DrawMode drawColor);
 };
 
 #endif // PARTICLE_SYSTEM_H

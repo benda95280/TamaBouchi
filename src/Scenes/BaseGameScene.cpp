@@ -74,10 +74,6 @@ bool BaseGameScene::handleDialogKeyPress(uint8_t keyCode) {
     return false;
 }
 
-void BaseGameScene::registerButtonListener(EDGE_Button btn, EDGE_Event evt, std::function<void()> callback, uint8_t dialogKey) {
-    registerInput(btn, evt, std::move(callback), dialogKey);
-}
-
 bool BaseGameScene::isDialogConsumingInput() const {
     const DialogBox* db = getDialogBox();
     return db && db->isActive();

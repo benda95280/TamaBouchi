@@ -12,6 +12,7 @@
 #include "DialogKeys.h" 
 #include "../../System/GameContext.h" 
 #include "../../Helper/AssetDrawer.h" // <<< NEW INCLUDE
+#include "../../Helper/DrawColorGuard.h"
 
 SleepingScene::SleepingScene() :
     _currentPhase(Phase::SLEEPING),
@@ -76,7 +77,7 @@ void SleepingScene::onSceneEnter() {
     _fatigueBarVY = 0.0f;
     _wakeUpAnimationStartTime = 0;
 
-    debugPrintf(DebugFeature::SCENES, "SleepingScene: Fatigue bar animation target: %.1f\r\n", _targetFatigueBarDisplayValue);
+    debugPrintf(DebugFeature::SCENES, "SleepingScene: Fatigue bar animation target: %.1f\r\n", static_cast<double>(_targetFatigueBarDisplayValue));
 }
 
 void SleepingScene::onSceneExit() {
@@ -106,7 +107,8 @@ void SleepingScene::onSceneUpdate(unsigned long deltaTime) {
     
     float currentRestPercentage = 100.0f - (float)gameStats->fatigue;
     if (!_isFatigueBarAnimating && fabsf(currentRestPercentage - _targetFatigueBarDisplayValue) > 0.5f) {
-        debugPrintf(DebugFeature::SCENES, "SleepingScene: Fatigue changed. Animating bar from %.1f to %.1f.\r\n", _currentFatigueBarDisplayValue, currentRestPercentage);
+        debugPrintf(DebugFeature::SCENES, "SleepingScene: Fatigue changed. Animating bar from %.1f to %.1f.\r\n",
+                    static_cast<double>(_currentFatigueBarDisplayValue), static_cast<double>(currentRestPercentage));
         _fatigueBarAnimStartValue = _currentFatigueBarDisplayValue;
         _targetFatigueBarDisplayValue = currentRestPercentage;
         _fatigueBarAnimStartTime = currentTime;
@@ -200,7 +202,6 @@ void SleepingScene::onSceneDraw(Renderer& renderer) {
 
 void SleepingScene::drawCharacter(Renderer& renderer) {
     if (!_gameContext->characterManager) return; 
-    U8G2* u8g2 = _gameContext->display;
     CharacterManager* characterManager = _gameContext->characterManager;
 
     GraphicAssetData baseAsset;
@@ -225,12 +226,11 @@ void SleepingScene::drawSleepIndicator(Renderer& renderer) {
     const char* zChar2 = _sleepIndicatorState ? "Z" : "z";
     int zX1 = _targetEggX - 6; int zY1 = _targetEggY + 3;
     int zX2 = _targetEggX + baseAsset.width - 2; int zY2 = _targetEggY + 6;
-    uint8_t originalDrawColor = u8g2->getDrawColor(); 
-    u8g2->setFont(FONT_MEDIUM); u8g2->setDrawColor(1); 
+    DrawColorGuard colorGuard(u8g2, 1);
+    u8g2->setFont(FONT_MEDIUM);
     u8g2->drawStr(renderer.getXOffset() + zX1, renderer.getYOffset() + zY1, zChar1);
     u8g2->drawStr(renderer.getXOffset() + zX2, renderer.getYOffset() + zY2, zChar2);
     if (getParticleSystem()) { getParticleSystem()->draw(); }
-    u8g2->setDrawColor(originalDrawColor); 
 }
 
 void SleepingScene::drawFatigueBar(Renderer& renderer) {
@@ -246,9 +246,7 @@ void SleepingScene::drawFatigueBar(Renderer& renderer) {
     // FIX: Unified mapping bounds to GameStats globally defined limits
     int fillW = map(static_cast<long>(_currentFatigueBarDisplayValue), 0, GameStats::STAT_MAX_GENERAL, 0, FATIGUE_BAR_WIDTH - 2);
     fillW = std::max(0, std::min(FATIGUE_BAR_WIDTH - 2, fillW));
-    uint8_t originalDrawColor = u8g2->getDrawColor();
-    
-    u8g2->setDrawColor(1); 
+    DrawColorGuard colorGuard(u8g2, 1);
     u8g2->drawRFrame(barX, barY, FATIGUE_BAR_WIDTH, FATIGUE_BAR_HEIGHT, FATIGUE_BAR_CORNER_RADIUS);
     
     if (fillW > 0) {
@@ -275,8 +273,6 @@ void SleepingScene::drawFatigueBar(Renderer& renderer) {
         
         u8g2->setMaxClipWindow(); 
     }
-    
-    u8g2->setDrawColor(originalDrawColor); 
 }
 
 void SleepingScene::onWakeUpAttemptPress() {

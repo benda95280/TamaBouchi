@@ -56,15 +56,15 @@ public:
         FastNoiseLite noise;
         noise.SetNoiseType(FastNoiseLite::NoiseType_Value);
         noise.SetSeed(static_cast<int>(x * 100)); 
-        _branchAngleVariation = radians(noise.GetNoise(x, y) * 15.0f); 
+        _branchAngleVariation = (noise.GetNoise(x, y) * 15.0f) * DEG_TO_RAD_F;
         _branchLengthVariation = 1.0f + noise.GetNoise(x+100, y) * 0.2f;
 
         _swayTimeOffset = (float)(static_cast<int>(noise.GetNoise(x, 200.0f) * 500.0f) + 500) / 100.0f;
         _currentSwayAngle = 0.0f;
 
         // Pre-calculate rotation matrices for branches
-        float angle1 = -radians(30.0f) + _branchAngleVariation;
-        float angle2 = radians(30.0f) - _branchAngleVariation;
+        float angle1 = -(30.0f * DEG_TO_RAD_F) + _branchAngleVariation;
+        float angle2 = (30.0f * DEG_TO_RAD_F) - _branchAngleVariation;
         _cos1 = TrigUtils::fastCos(angle1);
         _sin1 = TrigUtils::fastSin(angle1);
         _cos2 = TrigUtils::fastCos(angle2);
@@ -73,7 +73,7 @@ public:
 
     void update(unsigned long currentTime, float windFactor) override {
         if (fabsf(windFactor) >= 1.0f) {
-            float maxSway = radians(BASE_SWAY_ANGLE * fabsf(windFactor) * scale); 
+            float maxSway = (BASE_SWAY_ANGLE * fabsf(windFactor) * scale) * DEG_TO_RAD_F; 
             float swaySpeed = BASE_SWAY_SPEED * fabsf(windFactor);
             _currentSwayAngle = TrigUtils::fastSin(currentTime * swaySpeed + _swayTimeOffset) * maxSway;
         } else {
@@ -111,8 +111,8 @@ private:
     float _currentSwayAngle;
     float _cos1, _sin1, _cos2, _sin2;
 
-    void drawRecursive(Renderer& renderer, float x_base, float y_base, int height, float dirX, float dirY, int depth, float finalScale) const {
-        if (depth <= 0 || height < 2) return;
+    void drawRecursive(Renderer& renderer, float x_base, float y_base, int height, float dirX, float dirY, int recurDepth, float finalScale) const {
+        if (recurDepth <= 0 || height < 2) return;
 
         U8G2* u8g2 = static_cast<U8G2*>(renderer.getNativeDisplay());
         if (!u8g2) return;
@@ -130,7 +130,7 @@ private:
             u8g2->drawLine(renderer.getXOffset() + cx1, renderer.getYOffset() + cy1, renderer.getXOffset() + cx2, renderer.getYOffset() + cy2);
         }
 
-        if (depth == RECURSION_DEPTH && finalScale > 0.8f) { // Thicker trunk for closer trees
+        if (recurDepth == RECURSION_DEPTH && finalScale > 0.8f) { // Thicker trunk for closer trees
             int ctx1 = x1 + 1, cty1 = y1, ctx2 = x2 + 1, cty2 = y2;
             if (Geometry::clipLine(ctx1, cty1, ctx2, cty2, 0, 0, renderer.getWidth() - 1, renderer.getHeight() - 1)) {
                 u8g2->drawLine(renderer.getXOffset() + ctx1, renderer.getYOffset() + cty1, renderer.getXOffset() + ctx2, renderer.getYOffset() + cty2);
@@ -145,8 +145,8 @@ private:
         float dir2X = dirX * _cos2 - dirY * _sin2;
         float dir2Y = dirX * _sin2 + dirY * _cos2;
 
-        drawRecursive(renderer, x_tip, y_tip, static_cast<int>(height * 0.65f * _branchLengthVariation), dir1X, dir1Y, depth - 1, finalScale);
-        drawRecursive(renderer, x_tip, y_tip, static_cast<int>(height * 0.75f * _branchLengthVariation), dir2X, dir2Y, depth - 1, finalScale);
+        drawRecursive(renderer, x_tip, y_tip, static_cast<int>(height * 0.65f * _branchLengthVariation), dir1X, dir1Y, recurDepth - 1, finalScale);
+        drawRecursive(renderer, x_tip, y_tip, static_cast<int>(height * 0.75f * _branchLengthVariation), dir2X, dir2Y, recurDepth - 1, finalScale);
     }
 };
 

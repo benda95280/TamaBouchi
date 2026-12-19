@@ -49,85 +49,22 @@ void BenchPage11_SlotAlloc::run(const BenchmarkTestData& data) {
         activePool[i] = (activeMask & (1 << i)) != 0;
     }
 
-    // 1. Linear Scan (BASELINE)
-    {
-        volatile int sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += findSlot_LinearScan(activePool, POOL_SIZE);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[0] = { "Linear Scan", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, 1.0f };
-    }
-
-    // 2. Round-Robin Scan
-    {
-        volatile int sink = 0;
-        int lastAlloc = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += findSlot_RoundRobin(activePool, POOL_SIZE, lastAlloc);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[1] = { "Round-Robin", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 3. Bitmask CTZ (32-bit)
-    {
-        volatile int sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += findSlot_Bitmask32(activeMask, POOL_SIZE);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[2] = { "Bitmask CTZ 32", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 4. Bitmask CTZ (64-bit)
-    {
-        volatile int sink = 0;
-        uint64_t mask64 = (static_cast<uint64_t>(activeMask) << 32) | activeMask;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += findSlot_Bitmask64(mask64, 60);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[3] = { "Bitmask CTZ 64", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 5. Bitmask FFS
-    {
-        volatile int sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += findSlot_BitmaskFFS(activeMask, POOL_SIZE);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[4] = { "Bitmask FFS", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
+    constexpr float kDiv = static_cast<float>(BenchmarkTestData::BENCH_ITERATIONS);
+    _results[0] = runBenchmark<int>("Linear Scan", BenchmarkTestData::BENCH_ITERATIONS, kDiv, 0.0f, [&](int) {
+        return findSlot_LinearScan(activePool, POOL_SIZE);
+    });
+    int lastAlloc = 0;
+    _results[1] = runBenchmark<int>("Round-Robin", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int) {
+        return findSlot_RoundRobin(activePool, POOL_SIZE, lastAlloc);
+    });
+    _results[2] = runBenchmark<int>("Bitmask CTZ 32", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int) {
+        return findSlot_Bitmask32(activeMask, POOL_SIZE);
+    });
+    uint64_t mask64 = (static_cast<uint64_t>(activeMask) << 32) | activeMask;
+    _results[3] = runBenchmark<int>("Bitmask CTZ 64", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int) {
+        return findSlot_Bitmask64(mask64, 60);
+    });
+    _results[4] = runBenchmark<int>("Bitmask FFS", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int) {
+        return findSlot_BitmaskFFS(activeMask, POOL_SIZE);
+    });
 }

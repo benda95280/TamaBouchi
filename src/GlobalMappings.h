@@ -44,6 +44,7 @@ constexpr int TRIG_LUT_SIZE = 256;
 constexpr float PI_F = 3.14159265f;
 constexpr float TWO_PI_F = 6.28318531f;
 constexpr float HALF_PI_F = 1.57079632f;
+constexpr float DEG_TO_RAD_F = PI_F / 180.0f;
 constexpr float PAGE_FLIP_PERSPECTIVE_Z = 140.0f;
 
 // System Timing Constants
@@ -57,6 +58,9 @@ constexpr unsigned long AUTO_SAVE_INTERVAL_MS = 300000UL; // 5 minutes
 void updateLastActivityTime(); // Declaration
 
 #include <algorithm> // Required for std::min / std::max
+#include <cctype>
+#include <cstring>
+#include <string_view>
 
 // --- Game Balance & Progression Rates ---
 namespace GameRates {
@@ -79,6 +83,39 @@ namespace GameMath {
     // Safely adds/subtracts an amount to a stat while clamping it between 0 and max_val
     inline uint8_t applyStatDelta(uint8_t current, int delta, uint8_t max_val = 100) {
         return static_cast<uint8_t>(std::max(0, std::min((int)max_val, (int)current + delta)));
+    }
+
+    // Night darkness / star-visibility curve synchronized across sky & clouds [0.0f .. 1.0f]
+    inline float getNightDarknessFactor(float timeOfDay) {
+        if (timeOfDay < 0.19166f || timeOfDay > 0.85f) {
+            return 1.0f;
+        } else if (timeOfDay >= 0.19166f && timeOfDay <= 0.29166f) {
+            return 1.0f - ((timeOfDay - 0.19166f) * 10.0f);
+        } else if (timeOfDay >= 0.75f && timeOfDay <= 0.85f) {
+            return (timeOfDay - 0.75f) * 10.0f;
+        }
+        return 0.0f;
+    }
+
+    // Safely copies a string_view into a fixed char buffer with null termination
+    inline size_t copyStringView(std::string_view sv, char* out, size_t cap) {
+        if (!out || cap == 0) return 0;
+        size_t len = std::min(sv.size(), cap - 1);
+        if (len > 0) memcpy(out, sv.data(), len);
+        out[len] = '\0';
+        return len;
+    }
+
+    // Case-insensitive ASCII comparison safe for signed char
+    inline bool iequals(std::string_view a, std::string_view b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (std::tolower(static_cast<unsigned char>(a[i])) !=
+                std::tolower(static_cast<unsigned char>(b[i]))) {
+                return false;
+            }
+        }
+        return true;
     }
 }
 

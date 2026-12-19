@@ -16,7 +16,6 @@ GameScene::GameScene() :
     _lowFatigueWarningShown(false),
     _highFatigueWarningShown(false)
 {
-    _autoCreateDialog = false;
     debugPrint(DebugFeature::SCENES, "GameScene constructor");
 }
 
@@ -139,10 +138,6 @@ void GameScene::signalGameExit(bool completedSuccessfully, uint32_t pointsEarned
     }
 }
 
-unsigned long GameScene::getGameDurationMs() const {
-    return millis() - _gameStartTimeMs;
-}
-
 void GameScene::handleFatigueManagement(unsigned long currentTime) {
     if (!_gameContext || !_gameContext->gameStats) return;
     GameStats* gameStats = _gameContext->gameStats;
@@ -195,7 +190,7 @@ void GameScene::showFatigueWarningDialog(uint8_t currentFatigue) {
     DialogBox* db = getDialogBox();
     if (db) {
         char buffer[64];
-        snprintf(buffer, sizeof(buffer), "%s (%d%%)", loc(StringKey::DIALOG_NOT_TIRED_ENOUGH), currentFatigue); 
+        snprintf(buffer, sizeof(buffer), "%s (%d%%)", loc(StringKey::DIALOG_STILL_TOO_TIRED), currentFatigue); 
         db->showTemporary(buffer, 3000); 
     }
 }

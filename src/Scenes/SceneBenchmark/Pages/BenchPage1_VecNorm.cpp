@@ -1,6 +1,5 @@
 #include "BenchPage1_VecNorm.h"
-#include <esp_timer.h>
-#include <esp_cpu.h>
+#include "../../../Helper/TrigUtils.h"
 #include <cmath>
 #include <bit>
 
@@ -59,63 +58,12 @@ void BenchPage1_VecNorm::vecNorm_RatioLUT(float& dx, float& dy) {
 }
 
 void BenchPage1_VecNorm::vecNorm_DualILP_1NR(float& dx1, float& dy1, float& dx2, float& dy2) {
-#if defined(__XTENSA__)
-    float d1 = dx1 * dx1 + dy1 * dy1;
-    float d2 = dx2 * dx2 + dy2 * dy2;
-    float y1, y2, xy1, xy2, e1, e2;
-    const float half = 0.5f;
-
-    asm volatile (
-        "rsqrt0.s   %0, %6\n"
-        "rsqrt0.s   %1, %7\n"
-        "mul.s      %2, %6, %0\n"
-        "mul.s      %3, %7, %1\n"
-        "const.s    %4, 1\n"
-        "const.s    %5, 1\n"
-        "msub.s     %4, %2, %0\n"
-        "msub.s     %5, %3, %1\n"
-        "mul.s      %2, %0, %8\n"
-        "mul.s      %3, %1, %8\n"
-        "madd.s     %0, %2, %4\n"
-        "madd.s     %1, %3, %5\n"
-        : "=&f"(y1), "=&f"(y2), "=&f"(xy1), "=&f"(xy2), "=&f"(e1), "=&f"(e2)
-        : "f"(d1), "f"(d2), "f"(half)
-    );
-
-    dx1 *= y1; dy1 *= y1;
-    dx2 *= y2; dy2 *= y2;
-#else
-    vecNorm_StdFPU(dx1, dy1);
-    vecNorm_StdFPU(dx2, dy2);
-#endif
+    TrigUtils::fastNormalize2D_Dual(dx1, dy1, dx2, dy2);
 }
 
 void BenchPage1_VecNorm::vecNorm_QuadILP_Raw(float& x1, float& y1, float& x2, float& y2,
                                              float& x3, float& y3, float& x4, float& y4) {
-#if defined(__XTENSA__)
-    float d1 = x1 * x1 + y1 * y1;
-    float d2 = x2 * x2 + y2 * y2;
-    float d3 = x3 * x3 + y3 * y3;
-    float d4 = x4 * x4 + y4 * y4;
-    float inv1, inv2, inv3, inv4;
-
-    asm volatile (
-        "rsqrt0.s   %0, %4\n"
-        "rsqrt0.s   %1, %5\n"
-        "rsqrt0.s   %2, %6\n"
-        "rsqrt0.s   %3, %7\n"
-        : "=f"(inv1), "=f"(inv2), "=f"(inv3), "=f"(inv4)
-        : "f"(d1), "f"(d2), "f"(d3), "f"(d4)
-    );
-
-    x1 *= inv1; y1 *= inv1;
-    x2 *= inv2; y2 *= inv2;
-    x3 *= inv3; y3 *= inv3;
-    x4 *= inv4; y4 *= inv4;
-#else
-    vecNorm_StdFPU(x1, y1); vecNorm_StdFPU(x2, y2);
-    vecNorm_StdFPU(x3, y3); vecNorm_StdFPU(x4, y4);
-#endif
+    TrigUtils::fastNormalize2D_Quad(x1, y1, x2, y2, x3, y3, x4, y4);
 }
 
 void BenchPage1_VecNorm::vecNorm_QuadILP_1NR(float& x1, float& y1, float& x2, float& y2,
@@ -153,115 +101,56 @@ void BenchPage1_VecNorm::vecNorm_OctaILP_Raw(float* x, float* y) {
 }
 
 void BenchPage1_VecNorm::run(const BenchmarkTestData& data) {
+    constexpr float kDiv = static_cast<float>(BenchmarkTestData::BENCH_ITERATIONS);
     auto runVec = [&](int idx, const char* name, void (*func)(float&, float&)) {
-        volatile float sinkX = 0.0f, sinkY = 0.0f;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
+        _results[idx] = runBenchmark<float>(name, BenchmarkTestData::BENCH_ITERATIONS, kDiv, 0.0f, [&](int i) {
             int sIdx = i & (BenchmarkTestData::TEST_SAMPLES - 1);
             float x = data.testVecX[sIdx], y = data.testVecY[sIdx];
             func(x, y);
-            sinkX += x; sinkY += y;
-            asm volatile("" : "+r"(sinkX), "+r"(sinkY));
-        }
-
-        uint32_t diffCycles = esp_cpu_get_cycle_count() - startCycles;
-        int64_t endUs = esp_timer_get_time();
-
-        _results[idx] = {
-            .name = name,
-            .totalUs = static_cast<uint32_t>(endUs - startUs),
-            .avgCycles = static_cast<float>(diffCycles) / static_cast<float>(BenchmarkTestData::BENCH_ITERATIONS),
-            .speedupVsBase = 1.0f
-        };
+            return x + y;
+        });
     };
 
     runVec(0, "Carmack Norm", vecNorm_Carmack);
     runVec(1, "Std FPU Norm", vecNorm_StdFPU); // BASELINE
     runVec(2, "Ratio 1D-LUT", vecNorm_RatioLUT);
 
-    // Dual ILP (1NR FMA)
-    {
-        volatile float sink = 0.0f;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; i += 2) {
-            int s1 = i & (BenchmarkTestData::TEST_SAMPLES - 1), s2 = (i + 1) & (BenchmarkTestData::TEST_SAMPLES - 1);
-            float x1 = data.testVecX[s1], y1 = data.testVecY[s1], x2 = data.testVecX[s2], y2 = data.testVecY[s2];
-            vecNorm_DualILP_1NR(x1, y1, x2, y2);
-            sink += x1 + y1 + x2 + y2;
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diffCycles = esp_cpu_get_cycle_count() - startCycles;
-        int64_t endUs = esp_timer_get_time();
-        _results[3] = { "Dual(1NR FMA)", static_cast<uint32_t>(endUs - startUs),
-                        static_cast<float>(diffCycles) / static_cast<float>(BenchmarkTestData::BENCH_ITERATIONS), 1.0f };
-    }
+    _results[3] = runBenchmark<float>("Dual(1NR FMA)", BenchmarkTestData::BENCH_ITERATIONS, kDiv, 0.0f, [&](int i) {
+        int s1 = i & (BenchmarkTestData::TEST_SAMPLES - 1), s2 = (i + 1) & (BenchmarkTestData::TEST_SAMPLES - 1);
+        float x1 = data.testVecX[s1], y1 = data.testVecY[s1], x2 = data.testVecX[s2], y2 = data.testVecY[s2];
+        vecNorm_DualILP_1NR(x1, y1, x2, y2);
+        return x1 + y1 + x2 + y2;
+    }, 2);
 
-    // Quad ILP (Raw)
-    {
-        volatile float sink = 0.0f;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; i += 4) {
-            int s1 = i & (BenchmarkTestData::TEST_SAMPLES - 1), s2 = (i+1) & (BenchmarkTestData::TEST_SAMPLES - 1);
-            int s3 = (i+2) & (BenchmarkTestData::TEST_SAMPLES - 1), s4 = (i+3) & (BenchmarkTestData::TEST_SAMPLES - 1);
-            float x1 = data.testVecX[s1], y1 = data.testVecY[s1], x2 = data.testVecX[s2], y2 = data.testVecY[s2];
-            float x3 = data.testVecX[s3], y3 = data.testVecY[s3], x4 = data.testVecX[s4], y4 = data.testVecY[s4];
-            vecNorm_QuadILP_Raw(x1, y1, x2, y2, x3, y3, x4, y4);
-            sink += x1 + y1 + x2 + y2 + x3 + y3 + x4 + y4;
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diffCycles = esp_cpu_get_cycle_count() - startCycles;
-        int64_t endUs = esp_timer_get_time();
-        _results[4] = { "Quad ILP(Raw)", static_cast<uint32_t>(endUs - startUs),
-                        static_cast<float>(diffCycles) / static_cast<float>(BenchmarkTestData::BENCH_ITERATIONS), 1.0f };
-    }
+    _results[4] = runBenchmark<float>("Quad ILP(Raw)", BenchmarkTestData::BENCH_ITERATIONS, kDiv, 0.0f, [&](int i) {
+        int s1 = i & (BenchmarkTestData::TEST_SAMPLES - 1), s2 = (i + 1) & (BenchmarkTestData::TEST_SAMPLES - 1);
+        int s3 = (i + 2) & (BenchmarkTestData::TEST_SAMPLES - 1), s4 = (i + 3) & (BenchmarkTestData::TEST_SAMPLES - 1);
+        float x1 = data.testVecX[s1], y1 = data.testVecY[s1], x2 = data.testVecX[s2], y2 = data.testVecY[s2];
+        float x3 = data.testVecX[s3], y3 = data.testVecY[s3], x4 = data.testVecX[s4], y4 = data.testVecY[s4];
+        vecNorm_QuadILP_Raw(x1, y1, x2, y2, x3, y3, x4, y4);
+        return x1 + y1 + x2 + y2 + x3 + y3 + x4 + y4;
+    }, 4);
 
-    // Quad ILP (1NR FMA)
-    {
-        volatile float sink = 0.0f;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; i += 4) {
-            int s1 = i & (BenchmarkTestData::TEST_SAMPLES - 1), s2 = (i+1) & (BenchmarkTestData::TEST_SAMPLES - 1);
-            int s3 = (i+2) & (BenchmarkTestData::TEST_SAMPLES - 1), s4 = (i+3) & (BenchmarkTestData::TEST_SAMPLES - 1);
-            float x1 = data.testVecX[s1], y1 = data.testVecY[s1], x2 = data.testVecX[s2], y2 = data.testVecY[s2];
-            float x3 = data.testVecX[s3], y3 = data.testVecY[s3], x4 = data.testVecX[s4], y4 = data.testVecY[s4];
-            vecNorm_QuadILP_1NR(x1, y1, x2, y2, x3, y3, x4, y4);
-            sink += x1 + y1 + x2 + y2 + x3 + y3 + x4 + y4;
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diffCycles = esp_cpu_get_cycle_count() - startCycles;
-        int64_t endUs = esp_timer_get_time();
-        _results[5] = { "Quad(1NR FMA)", static_cast<uint32_t>(endUs - startUs),
-                        static_cast<float>(diffCycles) / static_cast<float>(BenchmarkTestData::BENCH_ITERATIONS), 1.0f };
-    }
+    _results[5] = runBenchmark<float>("Quad(1NR FMA)", BenchmarkTestData::BENCH_ITERATIONS, kDiv, 0.0f, [&](int i) {
+        int s1 = i & (BenchmarkTestData::TEST_SAMPLES - 1), s2 = (i + 1) & (BenchmarkTestData::TEST_SAMPLES - 1);
+        int s3 = (i + 2) & (BenchmarkTestData::TEST_SAMPLES - 1), s4 = (i + 3) & (BenchmarkTestData::TEST_SAMPLES - 1);
+        float x1 = data.testVecX[s1], y1 = data.testVecY[s1], x2 = data.testVecX[s2], y2 = data.testVecY[s2];
+        float x3 = data.testVecX[s3], y3 = data.testVecY[s3], x4 = data.testVecX[s4], y4 = data.testVecY[s4];
+        vecNorm_QuadILP_1NR(x1, y1, x2, y2, x3, y3, x4, y4);
+        return x1 + y1 + x2 + y2 + x3 + y3 + x4 + y4;
+    }, 4);
 
-    // Octa ILP (Raw)
-    {
-        volatile float sink = 0.0f;
-        float xBuf[8], yBuf[8];
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; i += 8) {
-            for (int k = 0; k < 8; ++k) {
-                xBuf[k] = data.testVecX[(i + k) & (BenchmarkTestData::TEST_SAMPLES - 1)];
-                yBuf[k] = data.testVecY[(i + k) & (BenchmarkTestData::TEST_SAMPLES - 1)];
-            }
-            vecNorm_OctaILP_Raw(xBuf, yBuf);
-            for (int k = 0; k < 8; ++k) sink += xBuf[k] + yBuf[k];
-            asm volatile("" : "+r"(sink));
+    float xBuf[8], yBuf[8];
+    _results[6] = runBenchmark<float>("Octa ILP(8x)", BenchmarkTestData::BENCH_ITERATIONS, kDiv, 0.0f, [&](int i) {
+        for (int k = 0; k < 8; ++k) {
+            xBuf[k] = data.testVecX[(i + k) & (BenchmarkTestData::TEST_SAMPLES - 1)];
+            yBuf[k] = data.testVecY[(i + k) & (BenchmarkTestData::TEST_SAMPLES - 1)];
         }
-        uint32_t diffCycles = esp_cpu_get_cycle_count() - startCycles;
-        int64_t endUs = esp_timer_get_time();
-        _results[6] = { "Octa ILP(8x)", static_cast<uint32_t>(endUs - startUs),
-                        static_cast<float>(diffCycles) / static_cast<float>(BenchmarkTestData::BENCH_ITERATIONS), 1.0f };
-    }
+        vecNorm_OctaILP_Raw(xBuf, yBuf);
+        float sum = 0.0f;
+        for (int k = 0; k < 8; ++k) sum += xBuf[k] + yBuf[k];
+        return sum;
+    }, 8);
 
-    float baseCycles = _results[1].avgCycles;
-    for (auto& r : _results) {
-        r.speedupVsBase = (r.avgCycles > 0.0f) ? (baseCycles / r.avgCycles) : 1.0f;
-    }
+    benchComputeSpeedups(_results, 1);
 }

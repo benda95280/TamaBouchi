@@ -14,7 +14,6 @@
  * - Fixed-size command buffers (no heap allocation per command)
  * - Atomic head/tail indices (no mutex needed for SPSC)
  * - Drop counter for diagnostics
- * - Cache-line aligned to prevent false sharing
  * 
  * Thread safety: Safe for one producer (WebSerial callback on async task)
  * and one consumer (main loop) without locks.
@@ -30,15 +29,6 @@ public:
 
     struct Command {
         char buffer[CMD_BUFFER_SIZE];
-        std::atomic<bool> ready{false};  // Producer sets after write, consumer clears after read
-        
-        Command() = default;
-        
-        // Non-copyable, non-movable for atomic safety
-        Command(const Command&) = delete;
-        Command& operator=(const Command&) = delete;
-        Command(Command&&) = delete;
-        Command& operator=(Command&&) = delete;
     };
 
     CommandQueue() : _head(0), _tail(0), _droppedCount(0) {}
@@ -50,6 +40,9 @@ public:
      * @return true if enqueued, false if queue full
      */
     bool tryPush(const char* data, size_t len) {
+        if (!data) {
+            return false;
+        }
         if (len >= CMD_BUFFER_SIZE) {
             len = CMD_BUFFER_SIZE - 1;
         }
@@ -68,11 +61,7 @@ public:
         memcpy(cmd.buffer, data, len);
         cmd.buffer[len] = '\0';
         
-        // Memory barrier: ensure data is written before ready flag
-        std::atomic_thread_fence(std::memory_order_release);
-        cmd.ready.store(true, std::memory_order_release);
-        
-        // Advance head (safe because only producer modifies head)
+        // Release store on _head publishes the completed buffer to the consumer
         _head.store(nextHead, std::memory_order_release);
         
         return true;
@@ -92,15 +81,8 @@ public:
             return false;
         }
         
-        // Read from the slot (safe because only consumer reads from tail)
+        // Read from the slot (safe because acquire on _head synchronized with producer's release)
         Command& cmd = _commands[currentTail];
-        
-        // Wait for ready flag (should be immediate in practice)
-        // This handles the case where producer is mid-write
-        while (!cmd.ready.load(std::memory_order_acquire)) {
-            // Spin wait - very brief in SPSC pattern
-            yield();
-        }
         
         // Copy data
         size_t len = strlen(cmd.buffer);
@@ -110,32 +92,12 @@ public:
         memcpy(output, cmd.buffer, len);
         output[len] = '\0';
         
-        // Clear ready flag and advance tail
-        cmd.ready.store(false, std::memory_order_release);
+        // Advance tail
         _tail.store((currentTail + 1) & CAPACITY_MASK, std::memory_order_release);
         
         return true;
     }
 
-    /**
-     * Get number of pending commands (approximate, for diagnostics).
-     */
-    size_t size() const {
-        size_t h = _head.load(std::memory_order_relaxed);
-        size_t t = _tail.load(std::memory_order_relaxed);
-        return (h - t) & CAPACITY_MASK;
-    }
-
-    /**
-     * Check if queue is empty.
-     */
-    bool empty() const {
-        return _head.load(std::memory_order_acquire) == _tail.load(std::memory_order_acquire);
-    }
-
-    /**
-     * Get count of dropped commands (queue was full).
-     */
     uint32_t getDroppedCount() const {
         return _droppedCount.load(std::memory_order_relaxed);
     }
@@ -147,26 +109,7 @@ public:
         _droppedCount.store(0, std::memory_order_relaxed);
     }
 
-    /**
-     * Reset the queue (only call when no concurrent access).
-     */
-    void reset() {
-        _head.store(0, std::memory_order_relaxed);
-        _tail.store(0, std::memory_order_relaxed);
-        for (auto& cmd : _commands) {
-            cmd.ready.store(false, std::memory_order_relaxed);
-            cmd.buffer[0] = '\0';
-        }
-        _droppedCount.store(0, std::memory_order_relaxed);
-    }
-
 private:
-    // Pad to cache line to prevent false sharing between head and tail
-    struct alignas(64) HeadType {
-        std::atomic<size_t> value;
-    };
-    
-    // Use direct atomics for better alignment
     std::atomic<size_t> _head;
     std::atomic<size_t> _tail;
     

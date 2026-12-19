@@ -5,12 +5,14 @@
 
 class DrawColorGuard {
 public:
+    explicit DrawColorGuard(U8G2* display)
+        : _display(display), _originalColor(display ? display->getDrawColor() : 1) {}
     DrawColorGuard(U8G2* display, uint8_t newColor)
-        : _display(display), _originalColor(display->getDrawColor()) {
-        _display->setDrawColor(newColor);
+        : _display(display), _originalColor(display ? display->getDrawColor() : 1) {
+        if (_display) _display->setDrawColor(newColor);
     }
     ~DrawColorGuard() {
-        _display->setDrawColor(_originalColor);
+        if (_display) _display->setDrawColor(_originalColor);
     }
 private:
     U8G2* _display;

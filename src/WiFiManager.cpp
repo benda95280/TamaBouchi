@@ -8,6 +8,7 @@
 #include "GameStats.h"
 #include "Scenes/SceneMain/Weather/WeatherManager.h"
 #include "SerialForwarder.h"
+#include "SerialCommandHandler.h"
 #include "WebAssets.h"
 #include "System/WakeUpInfo.h"
 
@@ -45,6 +46,44 @@ namespace {
         dst[len] = '\0';
         return len;
     }
+
+    struct JsonWriter {
+        char* buf;
+        size_t cap;
+        size_t pos = 0;
+
+        void str(const char* s) {
+            if (!s || pos + 1 >= cap) return;
+            size_t len = strlen(s);
+            size_t avail = cap - 1 - pos;
+            if (len > avail) len = avail;
+            memcpy(buf + pos, s, len);
+            pos += len;
+        }
+        void ch(char c) {
+            if (pos + 1 < cap) buf[pos++] = c;
+        }
+        void u32(uint32_t v) {
+            char tmp[12];
+            fast_itoa_u32(tmp, v);
+            str(tmp);
+        }
+        void twoDigits(uint32_t v) {
+            if (v < 10) ch('0');
+            u32(v);
+        }
+        void ip(const IPAddress& a) {
+            u32(a[0]); ch('.'); u32(a[1]); ch('.'); u32(a[2]); ch('.'); u32(a[3]);
+        }
+        void fixed2(float val) {
+            int scaled = static_cast<int>(roundf(val * 100.0f));
+            if (scaled < 0) { ch('-'); scaled = -scaled; }
+            u32(static_cast<uint32_t>(scaled / 100));
+            ch('.');
+            twoDigits(static_cast<uint32_t>(scaled % 100));
+        }
+        void finish() { buf[pos] = '\0'; }
+    };
 }
 
 static const char* bootTypeToString(const WakeUpInfo& info) {
@@ -97,10 +136,16 @@ void WiFiManager::loadCredentials() {
     }
 
     if (strlen(_loaded_ssid) == 0) {
-        if (_default_ssid) strncpy(_loaded_ssid, _default_ssid, sizeof(_loaded_ssid) - 1);
+        if (_default_ssid) {
+            strncpy(_loaded_ssid, _default_ssid, sizeof(_loaded_ssid) - 1);
+            _loaded_ssid[sizeof(_loaded_ssid) - 1] = '\0';
+        }
     }
     if (strlen(_loaded_password) == 0) {
-        if (_default_password) strncpy(_loaded_password, _default_password, sizeof(_loaded_password) - 1);
+        if (_default_password) {
+            strncpy(_loaded_password, _default_password, sizeof(_loaded_password) - 1);
+            _loaded_password[sizeof(_loaded_password) - 1] = '\0';
+        }
     }
 }
 
@@ -123,13 +168,17 @@ void WiFiManager::enableWiFi(bool enable) {
 }
 
 void WiFiManager::saveCredentials(const char* ssid, const char* password) {
+    if (!ssid) return;
+    const char* safePwd = password ? password : "";
     if (_prefs.begin(PREF_WIFI_NAMESPACE, false)) {
         _prefs.putString(PREF_KEY_WIFI_SSID, ssid);
-        _prefs.putString(PREF_KEY_WIFI_PWD, password);
+        _prefs.putString(PREF_KEY_WIFI_PWD, safePwd);
         _prefs.end();
         debugPrint(DebugFeature::WIFI_MANAGER,"WiFi credentials saved to Preferences.");
         strncpy(_loaded_ssid, ssid, sizeof(_loaded_ssid) - 1);
-        strncpy(_loaded_password, password, sizeof(_loaded_password) - 1);
+        _loaded_ssid[sizeof(_loaded_ssid) - 1] = '\0';
+        strncpy(_loaded_password, safePwd, sizeof(_loaded_password) - 1);
+        _loaded_password[sizeof(_loaded_password) - 1] = '\0';
         enableWiFi(true);
     } else {
         debugPrint(DebugFeature::WIFI_MANAGER,"Failed to open WiFi preferences for writing.");
@@ -142,10 +191,18 @@ void WiFiManager::clearCredentials() {
         _prefs.remove(PREF_KEY_WIFI_PWD);
         _prefs.end();
         debugPrint(DebugFeature::WIFI_MANAGER,"WiFi credentials cleared from Preferences.");
-        if (_default_ssid) strncpy(_loaded_ssid, _default_ssid, sizeof(_loaded_ssid) - 1);
-        else _loaded_ssid[0] = '\0';
-        if (_default_password) strncpy(_loaded_password, _default_password, sizeof(_loaded_password) - 1);
-        else _loaded_password[0] = '\0';
+        if (_default_ssid) {
+            strncpy(_loaded_ssid, _default_ssid, sizeof(_loaded_ssid) - 1);
+            _loaded_ssid[sizeof(_loaded_ssid) - 1] = '\0';
+        } else {
+            _loaded_ssid[0] = '\0';
+        }
+        if (_default_password) {
+            strncpy(_loaded_password, _default_password, sizeof(_loaded_password) - 1);
+            _loaded_password[sizeof(_loaded_password) - 1] = '\0';
+        } else {
+            _loaded_password[0] = '\0';
+        }
         enableWiFi(false);
     } else {
         debugPrint(DebugFeature::WIFI_MANAGER,"Failed to open WiFi preferences for clearing.");
@@ -154,15 +211,14 @@ void WiFiManager::clearCredentials() {
 
 void WiFiManager::startConnection() {
     _failedConnectionAttempts = 0;
+    _nextRetryMillis = 0;
     if (!_wifiEnabledByUser) {
         debugPrint(DebugFeature::WIFI_MANAGER,"Cannot start WiFi connection: Disabled by user preference.");
         return;
     }
     if (strlen(_loaded_ssid) == 0) {
         debugPrint(DebugFeature::WIFI_MANAGER,"Cannot start WiFi connection: SSID is empty.");
-        if (_wifiEnabledByUser) {
-            enableWiFi(false);
-        }
+        enableWiFi(false);
         return;
     }
     debugPrintf(DebugFeature::WIFI_MANAGER,"Connecting to WiFi SSID: %s\r\n", _loaded_ssid);
@@ -189,11 +245,12 @@ void WiFiManager::init(const char* default_ssid, const char* default_password, A
     _otaState = OTAState::IDLE;
     _rebootRequestMillis = 0;
 
-    WiFi.disconnect(true);
+    // Tell Arduino's WiFiGenericClass not to overwrite sdkconfig RX/TX buffer counts
+    // (Dynamic TX remains active via CONFIG_ESP_WIFI_TX_BUFFER_TYPE=1 in sdkconfig).
+    WiFi.useStaticBuffers(true);
     WiFi.mode(WIFI_STA);
-    esp_wifi_set_protocol(WIFI_IF_AP, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G);
+    WiFi.disconnect(false);
 
-    WiFi.onEvent(WiFiGotIPWrapper, ARDUINO_EVENT_WIFI_STA_GOT_IP);
     WiFi.onEvent(WiFiEventWrapper);
 
     startConnection();
@@ -204,7 +261,9 @@ void WiFiManager::init(const char* default_ssid, const char* default_password, A
             return;
         }
 
-        debugPrintf(DebugFeature::WIFI_MANAGER, "HTTP: Serving Home Page to %s. FreeHeap: %u\r\n", request->client()->remoteIP().toString().c_str(), ESP.getFreeHeap());
+        IPAddress clientIp = request->client()->remoteIP();
+        debugPrintf(DebugFeature::WIFI_MANAGER, "HTTP: Serving Home Page to %u.%u.%u.%u. FreeHeap: %lu\r\n",
+                    clientIp[0], clientIp[1], clientIp[2], clientIp[3], static_cast<unsigned long>(ESP.getFreeHeap()));
         AsyncWebServerResponse *response = request->beginResponse(200, "text/html", HOME_PAGE_HTML_GZ, HOME_PAGE_HTML_GZ_SIZE);
         response->addHeader("Content-Encoding", "gzip");
         request->send(response);
@@ -217,7 +276,7 @@ void WiFiManager::init(const char* default_ssid, const char* default_password, A
 
     _server->on("/action/set_time", HTTP_POST, [this](AsyncWebServerRequest *request){
         if (request->hasParam("mins", true)) {
-            int mins = request->getParam("mins", true)->value().toInt();
+            int mins = static_cast<int>(strtol(request->getParam("mins", true)->value().c_str(), nullptr, 10));
             float fraction = (float)mins / 1440.0f;
             if (_gameStats) _gameStats->setTimeOfDay(fraction);
             request->send(200, "text/plain", "OK");
@@ -227,83 +286,81 @@ void WiFiManager::init(const char* default_ssid, const char* default_password, A
     });
 
     _server->on("/stats", HTTP_GET, [this](AsyncWebServerRequest *request){
-        debugPrintf(DebugFeature::WIFI_MANAGER, "HTTP: Serving JSON Stats to %s. FreeHeap: %u\r\n", request->client()->remoteIP().toString().c_str(), ESP.getFreeHeap());
+        static unsigned long lastStatsLogMs = 0;
+        unsigned long now = millis();
+        if (now - lastStatsLogMs >= 30000UL) {
+            lastStatsLogMs = now;
+            IPAddress clientIp = request->client()->remoteIP();
+            debugPrintf(DebugFeature::WIFI_MANAGER, "HTTP: Serving JSON Stats to %u.%u.%u.%u. FreeHeap: %lu\r\n",
+                        clientIp[0], clientIp[1], clientIp[2], clientIp[3], static_cast<unsigned long>(ESP.getFreeHeap()));
+        }
         if (ESP.getFreeHeap() < 8192) {
             request->send(503, "text/plain", "Low Memory");
             return;
         }
 
-        AsyncResponseStream *response = request->beginResponseStream("application/json");
+        char jsonBuf[1152];
+        JsonWriter jw{jsonBuf, sizeof(jsonBuf), 0};
 
-        unsigned long now = millis();
         unsigned long sec = now / 1000, min = sec / 60, hr = min / 60;
         const WakeUpInfo& wu = _gameContext.lastWakeUpInfo;
 
-        char numBuf[16];
+        jw.str("{\"uptime\":\"");
+        jw.u32(hr); jw.ch(':'); jw.twoDigits(min % 60); jw.ch(':'); jw.twoDigits(sec % 60);
 
-        response->print("{\"uptime\":\"");
-        fast_itoa_u32(numBuf, hr); response->print(numBuf); response->print(":");
-        if ((min % 60) < 10) response->print("0");
-        fast_itoa_u32(numBuf, min % 60); response->print(numBuf); response->print(":");
-        if ((sec % 60) < 10) response->print("0");
-        fast_itoa_u32(numBuf, sec % 60); response->print(numBuf);
-
-        response->print("\",\"heap_free\":");
-        fast_itoa_u32(numBuf, ESP.getFreeHeap()); response->print(numBuf);
-        response->print(",\"heap_min\":");
-        fast_itoa_u32(numBuf, ESP.getMinFreeHeap()); response->print(numBuf);
-        response->print(",\"heap_total\":");
-        fast_itoa_u32(numBuf, ESP.getHeapSize()); response->print(numBuf);
+        jw.str("\",\"heap_free\":"); jw.u32(ESP.getFreeHeap());
+        jw.str(",\"heap_min\":"); jw.u32(ESP.getMinFreeHeap());
+        jw.str(",\"heap_total\":"); jw.u32(ESP.getHeapSize());
 
         if (WiFi.status() == WL_CONNECTED) {
-            IPAddress ip = WiFi.localIP();
-            response->print(",\"wifi_status\":\"Connected\",\"wifi_ip\":\"");
-            response->print(ip.toString());
-            response->print("\",");
+            jw.str(",\"wifi_status\":\"Connected\",\"wifi_ip\":\"");
+            jw.ip(WiFi.localIP());
+            jw.str("\",");
         } else {
-            response->print(",\"wifi_status\":\"Disconnected\",\"wifi_ip\":\"N/A\",");
+            jw.str(",\"wifi_status\":\"Disconnected\",\"wifi_ip\":\"N/A\",");
         }
 
-        response->printf("\"build_date\":\"%s %s\",\"boot_type\":\"%s\",", 
-            __DATE__, __TIME__, bootTypeToString(wu));
+        jw.str("\"build_date\":\""); jw.str(__DATE__); jw.ch(' '); jw.str(__TIME__);
+        jw.str("\",\"boot_type\":\""); jw.str(bootTypeToString(wu)); jw.str("\",");
 
         if (wu.wasWakeUpFromDeepSleep && wu.sleepDurationMinutes > 0) {
-            response->print("\"sleep_duration\":\"");
-            fast_itoa_u32(numBuf, wu.sleepDurationMinutes / 60); response->print(numBuf); response->print("h ");
-            fast_itoa_u32(numBuf, wu.sleepDurationMinutes % 60); response->print(numBuf); response->print("m\",");
+            jw.str("\"sleep_duration\":\"");
+            jw.u32(wu.sleepDurationMinutes / 60); jw.str("h ");
+            jw.u32(wu.sleepDurationMinutes % 60); jw.str("m\",");
         } else {
-            response->print("\"sleep_duration\":\"-\",");
+            jw.str("\"sleep_duration\":\"-\",");
         }
 
-        if(_gameStats) {
+        if (_gameStats) {
             GameStats* gs = _gameStats;
 
-            response->print("\"stat_age\":"); fast_itoa_u32(numBuf, gs->age); response->print(numBuf);
-            response->print(",\"stat_weight\":"); fast_itoa_u32(numBuf, gs->weight); response->print(numBuf);
-            response->print(",\"stat_health\":"); fast_itoa_u32(numBuf, gs->health); response->print(numBuf);
-            response->print(",\"stat_happy\":"); fast_itoa_u32(numBuf, gs->getModifiedHappiness()); response->print(numBuf);
-            response->print(",\"stat_hunger\":"); fast_itoa_u32(numBuf, gs->hunger); response->print(numBuf);
-            response->print(",\"stat_fatigue\":"); fast_itoa_u32(numBuf, gs->fatigue); response->print(numBuf);
-            response->print(",\"stat_dirty\":"); fast_itoa_u32(numBuf, gs->dirty); response->print(numBuf);
-            response->print(",\"stat_sickness\":\""); response->print(gs->getSicknessString()); response->print("\",");
+            jw.str("\"stat_age\":"); jw.u32(gs->age);
+            jw.str(",\"stat_weight\":"); jw.u32(gs->weight);
+            jw.str(",\"stat_health\":"); jw.u32(gs->health);
+            jw.str(",\"stat_happy\":"); jw.u32(gs->getModifiedHappiness());
+            jw.str(",\"stat_hunger\":"); jw.u32(gs->hunger);
+            jw.str(",\"stat_fatigue\":"); jw.u32(gs->fatigue);
+            jw.str(",\"stat_dirty\":"); jw.u32(gs->dirty);
+            jw.str(",\"stat_sickness\":\""); jw.str(gs->getSicknessString()); jw.str("\",");
 
-            if (gs->isSick() && gs->sicknessEndTime > millis()) {
-                long rem = ((long)gs->sicknessEndTime - (long)millis()) / 60000;
-                response->print("\"stat_sickness_end\":\"in ");
-                fast_itoa_u32(numBuf, rem > 0 ? rem : 0); response->print(numBuf); response->print(" min\",");
+            if (gs->isSick() && gs->sicknessEndTime > 0 && static_cast<long>(gs->sicknessEndTime - now) > 0) {
+                long rem = static_cast<long>(gs->sicknessEndTime - now) / 60000;
+                jw.str("\"stat_sickness_end\":\"in ");
+                jw.u32(rem > 0 ? static_cast<uint32_t>(rem) : 0u);
+                jw.str(" min\",");
             } else {
-                response->print("\"stat_sickness_end\":\"N/A\",");
+                jw.str("\"stat_sickness_end\":\"N/A\",");
             }
 
-            response->print("\"stat_lang\":\"");
-            response->print(gs->selectedLanguage == Language::FRENCH ? "French" : "English");
-            response->print("\",\"stat_money\":"); fast_itoa_u32(numBuf, gs->money); response->print(numBuf);
-            response->print(",\"stat_points\":"); fast_itoa_u32(numBuf, gs->points); response->print(numBuf);
-            response->print(",\"stat_playtime\":\"");
-            fast_itoa_u32(numBuf, gs->playingTimeMinutes / 60); response->print(numBuf); response->print("h ");
-            fast_itoa_u32(numBuf, gs->playingTimeMinutes % 60); response->print(numBuf); response->print("m\",");
+            jw.str("\"stat_lang\":\"");
+            jw.str(gs->selectedLanguage == Language::FRENCH ? "French" : "English");
+            jw.str("\",\"stat_money\":"); jw.u32(gs->money);
+            jw.str(",\"stat_points\":"); jw.u32(gs->points);
+            jw.str(",\"stat_playtime\":\"");
+            jw.u32(gs->playingTimeMinutes / 60); jw.str("h ");
+            jw.u32(gs->playingTimeMinutes % 60); jw.str("m\",");
 
-            response->print("\"stat_health_max\":100,\"stat_happy_max\":100,\"stat_hunger_max\":100,\"stat_fatigue_max\":100,\"stat_dirty_max\":100,\"stat_poops_max\":3,");
+            jw.str("\"stat_health_max\":100,\"stat_happy_max\":100,\"stat_hunger_max\":100,\"stat_fatigue_max\":100,\"stat_dirty_max\":100,\"stat_poops_max\":3,");
 
             unsigned long rtSec = gs->runningTime / 1000, rtMin = rtSec / 60, rtHr = rtMin / 60;
             const char* prequelStr = "None";
@@ -317,65 +374,97 @@ void WiFiManager::init(const char* default_ssid, const char* default_password, A
                 default: break;
             }
 
-            unsigned long todMs = gs->getActiveRuntimeMs() % GAME_DAY_DURATION_MS;
-            float dayFraction = (float)todMs / GAME_DAY_DURATION_MS;
-            int hours = (int)(dayFraction * 24.0f);
-            int mins = (int)((dayFraction * 24.0f - hours) * 60.0f);
+            float dayFraction = gs->getTimeOfDayFraction();
+            int hours = static_cast<int>(dayFraction * 24.0f);
+            int mins = static_cast<int>((dayFraction * 24.0f - hours) * 60.0f);
             int totalMins = hours * 60 + mins;
 
-            response->print("\"stat_runtime\":\"");
-            fast_itoa_u32(numBuf, rtHr); response->print(numBuf); response->print("h ");
-            fast_itoa_u32(numBuf, rtMin % 60); response->print(numBuf); response->print("m\",");
+            jw.str("\"stat_runtime\":\"");
+            jw.u32(rtHr); jw.str("h "); jw.u32(rtMin % 60); jw.str("m\",");
 
-            response->print("\"stat_ingame_days\":"); fast_itoa_u32(numBuf, gs->getInGameDays()); response->print(numBuf);
-            response->print(",\"stat_timeofday\":\"");
-            if (hours < 10) response->print("0");
-            fast_itoa_u32(numBuf, hours); response->print(numBuf); response->print(":");
-            if (mins < 10) response->print("0");
-            fast_itoa_u32(numBuf, mins); response->print(numBuf);
+            jw.str("\"stat_ingame_days\":"); jw.u32(gs->getInGameDays());
+            jw.str(",\"stat_timeofday\":\"");
+            jw.twoDigits(static_cast<uint32_t>(hours)); jw.ch(':'); jw.twoDigits(static_cast<uint32_t>(mins));
 
-            response->print("\",\"stat_timeofday_mins\":"); fast_itoa_u32(numBuf, totalMins); response->print(numBuf);
-            response->print(",\"time_frozen\":"); response->print(gs->isTimeFrozen ? "true" : "false");
-            response->print(",\"stat_prequel\":\""); response->print(prequelStr);
-            response->print("\",\"stat_sleeping\":\""); response->print(gs->isSleeping ? "Yes" : "No");
-            response->print("\",\"stat_weather\":\""); response->print(WeatherManager::weatherTypeToString(gs->currentWeather));
-            response->print("\",\"stat_moon_phase\":\""); response->print(gs->getMoonPhaseString()); response->print("\",");
+            jw.str("\",\"stat_timeofday_mins\":"); jw.u32(static_cast<uint32_t>(totalMins));
+            jw.str(",\"time_frozen\":"); jw.str(gs->isTimeFrozen ? "true" : "false");
+            jw.str(",\"stat_prequel\":\""); jw.str(prequelStr);
+            jw.str("\",\"stat_sleeping\":\""); jw.str(gs->isSleeping ? "Yes" : "No");
+            jw.str("\",\"stat_weather\":\""); jw.str(WeatherManager::weatherTypeToString(gs->currentWeather));
+            jw.str("\",\"stat_moon_phase\":\""); jw.str(gs->getMoonPhaseString()); jw.str("\",");
 
-            long remainingWeatherMs = (long)gs->nextWeatherChangeTime - (long)millis();
+            long remainingWeatherMs = static_cast<long>(gs->nextWeatherChangeTime) - static_cast<long>(now);
             if (remainingWeatherMs <= 0) {
-                response->print("\"stat_weather_next\":\"Changing...\",");
+                jw.str("\"stat_weather_next\":\"Changing...\",");
             } else {
-                response->print("\"stat_weather_next\":\"in ");
-                fast_itoa_u32(numBuf, remainingWeatherMs / 60000); response->print(numBuf); response->print(" min\",");
+                jw.str("\"stat_weather_next\":\"in ");
+                jw.u32(static_cast<uint32_t>(remainingWeatherMs / 60000));
+                jw.str(" min\",");
             }
 
             if (_gameContext.weatherManager) {
                 char effectsBuf[64];
                 _gameContext.weatherManager->getActiveEffectsString(effectsBuf, sizeof(effectsBuf));
-                response->printf("\"stat_wind\":%.2f,\"stat_active_effects\":\"%s\",", 
-                    _gameContext.weatherManager->getActualWindFactor(), effectsBuf);
+                jw.str("\"stat_wind\":");
+                jw.fixed2(_gameContext.weatherManager->getActualWindFactor());
+                jw.str(",\"stat_active_effects\":\"");
+                jw.str(effectsBuf);
+                jw.str("\",");
             }
 
-            response->print("\"stat_poops\":"); fast_itoa_u32(numBuf, gs->poopCount); response->print(numBuf);
-            response->print(",\"stat_bg_seed\":"); fast_itoa_u32(numBuf, gs->backgroundSeed); response->print(numBuf);
-            response->print(",\"stat_flappy_coins\":"); fast_itoa_u32(numBuf, gs->FlappyTuckCoins); response->print(numBuf);
-            response->print(",\"stat_flappy_highscore\":"); fast_itoa_u32(numBuf, gs->FlappyTuckHighScore); response->print(numBuf);
-            response->print("}");
+            jw.str("\"stat_poops\":"); jw.u32(gs->poopCount);
+            jw.str(",\"stat_bg_seed\":"); jw.u32(gs->backgroundSeed);
+            jw.str(",\"stat_flappy_coins\":"); jw.u32(gs->FlappyTuckCoins);
+            jw.str(",\"stat_flappy_highscore\":"); jw.u32(gs->FlappyTuckHighScore);
+            jw.ch('}');
         } else {
-            response->print("\"stat_age\":-1}");
+            jw.str("\"stat_age\":-1}");
         }
 
-        request->send(response);
+        jw.finish();
+        request->send(200, "application/json", jsonBuf);
+    });
+
+    _server->on("/webserial/commands", HTTP_GET, [](AsyncWebServerRequest *request) {
+        char jsonBuf[768];
+        JsonWriter jw{jsonBuf, sizeof(jsonBuf), 0};
+        jw.ch('[');
+        const size_t count = SerialCommandHandler::getCommandCount();
+        for (size_t i = 0; i < count; ++i) {
+            const char* name = SerialCommandHandler::getCommandName(i);
+            if (!name) continue;
+            if (i > 0) jw.ch(',');
+            jw.ch('"');
+            jw.str(name);
+            jw.ch('"');
+        }
+        jw.ch(']');
+        jw.finish();
+        request->send(200, "application/json", jsonBuf);
     });
 
     _server->on("/update_status", HTTP_GET, [this](AsyncWebServerRequest *request) {
-        if (_otaState == OTAState::IDLE) {
+        if (!ensureOTAAuthorized(request)) return;
+
+        OTAState stateSnap;
+        size_t writtenSnap;
+        size_t totalSnap;
+        char errorSnap[sizeof(_otaErrorMsg)];
+        portENTER_CRITICAL(&_otaMux);
+        stateSnap = _otaState;
+        writtenSnap = _otaBytesWritten;
+        totalSnap = _otaTotalBytes;
+        memcpy(errorSnap, _otaErrorMsg, sizeof(errorSnap));
+        portEXIT_CRITICAL(&_otaMux);
+        errorSnap[sizeof(errorSnap) - 1] = '\0';
+
+        if (stateSnap == OTAState::IDLE) {
             request->send(403, "text/plain", "No update in progress");
             return;
         }
 
-        const char* stateStr;
-        switch(_otaState) {
+        const char* stateStr = "idle";
+        switch (stateSnap) {
             case OTAState::START: stateStr = "start"; break;
             case OTAState::PROGRESS: stateStr = "progress"; break;
             case OTAState::ERROR: stateStr = "error"; break;
@@ -383,37 +472,48 @@ void WiFiManager::init(const char* default_ssid, const char* default_password, A
             default: stateStr = "idle"; break;
         }
 
-        int percent = (_otaTotalBytes > 0) ? (_otaBytesWritten * 100) / _otaTotalBytes : 0;
+        int percent = (totalSnap > 0) ? static_cast<int>((static_cast<uint64_t>(writtenSnap) * 100ULL) / totalSnap) : 0;
 
-        AsyncResponseStream *response = request->beginResponseStream("application/json");
-        response->print("{\"status\":\""); response->print(stateStr); response->print("\",");
-        char buf[96];
-        snprintf(buf, sizeof(buf), "\"written\":%lu,\"total\":%lu,\"percent\":%d,", 
-                 (unsigned long)_otaBytesWritten, (unsigned long)_otaTotalBytes, percent);
-        response->print(buf);
-        response->print("\"error\":\""); response->print(_otaErrorMsg); response->print("\"}");
-        request->send(response);
+        char jsonBuf[192];
+        JsonWriter jw{jsonBuf, sizeof(jsonBuf), 0};
+        jw.str("{\"status\":\""); jw.str(stateStr);
+        jw.str("\",\"written\":"); jw.u32(static_cast<uint32_t>(writtenSnap));
+        jw.str(",\"total\":"); jw.u32(static_cast<uint32_t>(totalSnap));
+        jw.str(",\"percent\":"); jw.u32(static_cast<uint32_t>(percent));
+        jw.str(",\"error\":\""); jw.str(errorSnap);
+        jw.str("\"}");
+        jw.finish();
+        request->send(200, "application/json", jsonBuf);
     });
 
     _server->on("/update", HTTP_GET, [this](AsyncWebServerRequest *request){
-        debugPrintf(DebugFeature::WIFI_MANAGER, "HTTP: Serving OTA Page to %s. FreeHeap: %u\r\n", request->client()->remoteIP().toString().c_str(), ESP.getFreeHeap());
+        if (!ensureOTAAuthorized(request)) return;
+        IPAddress clientIp = request->client()->remoteIP();
+        debugPrintf(DebugFeature::WIFI_MANAGER, "HTTP: Serving OTA Page to %u.%u.%u.%u. FreeHeap: %lu\r\n",
+                    clientIp[0], clientIp[1], clientIp[2], clientIp[3], static_cast<unsigned long>(ESP.getFreeHeap()));
         AsyncWebServerResponse *response = request->beginResponse(200, "text/html", OTA_PAGE_HTML_GZ, OTA_PAGE_HTML_GZ_SIZE);
         response->addHeader("Content-Encoding", "gzip");
         request->send(response);
     });
 
     _server->on("/update_prepare", HTTP_GET, [this](AsyncWebServerRequest *request){
-        debugPrintf(DebugFeature::WIFI_MANAGER, "HTTP: Serving OTA Prepare to %s. FreeHeap: %u\r\n", request->client()->remoteIP().toString().c_str(), ESP.getFreeHeap());
+        if (!ensureOTAAuthorized(request)) return;
+        IPAddress clientIp = request->client()->remoteIP();
+        debugPrintf(DebugFeature::WIFI_MANAGER, "HTTP: Serving OTA Prepare to %u.%u.%u.%u. FreeHeap: %lu\r\n",
+                    clientIp[0], clientIp[1], clientIp[2], clientIp[3], static_cast<unsigned long>(ESP.getFreeHeap()));
         debugPrint(DebugFeature::WIFI_MANAGER, "Preparing OTA: Killing WebSerial...");
         if (forwardedSerial_ptr) forwardedSerial_ptr->enableWebSerial(false);
         request->send(200, "text/plain", "OK");
     });
 
     _server->on("/update", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (!ensureOTAAuthorized(request)) return;
         bool success = !Update.hasError();
         handleUpdateEnd(success); 
         request->send(200, "text/plain", success ? "OTA_SUCCESS" : "OTA_FAIL");
     }, [this](AsyncWebServerRequest *request, const String& filename, size_t index, uint8_t *data, size_t len, bool final) {
+        // Upload chunks run before onRequest, so reject unauthorized transfers before writing flash.
+        if (!isOTAAuthorized(request)) return;
         if (!index) {
             handleUpdateStart();
             debugPrintf(DebugFeature::WIFI_MANAGER, "Web OTA Start: %s\r\n", filename.c_str());
@@ -439,22 +539,57 @@ void WiFiManager::init(const char* default_ssid, const char* default_password, A
     debugPrint(DebugFeature::WIFI_MANAGER,"WiFiManager Initialized with custom web OTA handler.");
 }
 
+bool WiFiManager::isOTAAuthorized(const AsyncWebServerRequest* request) const {
+    if (!_ota_password || _ota_password[0] == '\0') {
+        return true;
+    }
+    return request && request->authenticate(OTA_AUTH_USERNAME, _ota_password, OTA_AUTH_REALM);
+}
+
+bool WiFiManager::ensureOTAAuthorized(AsyncWebServerRequest* request) const {
+    if (isOTAAuthorized(request)) {
+        return true;
+    }
+    if (request) {
+        debugPrint(DebugFeature::WIFI_MANAGER, "HTTP: Unauthorized OTA request blocked.");
+        request->requestAuthentication(OTA_AUTH_REALM, true);
+    }
+    return false;
+}
+
 void WiFiManager::handleOTA() {
+    if (_wifiEnabledByUser && _nextRetryMillis != 0 && static_cast<long>(millis() - _nextRetryMillis) >= 0) {
+        startConnection();
+    }
+
+    bool needsDraw = false;
+    OTAState stateSnap = OTAState::IDLE;
+    uint8_t progressSnap = 0;
+    unsigned long rebootReqMs = 0;
+    portENTER_CRITICAL(&_otaMux);
     if (_otaNeedsDraw) {
+        needsDraw = true;
         _otaNeedsDraw = false;
-        if (_otaState == OTAState::ERROR) {
-            drawUpdateScreen("OTA Error!", _otaProgress);
-        } else if (_otaState == OTAState::SUCCESS_WAITING_REBOOT) {
+        stateSnap = _otaState;
+        progressSnap = _otaProgress;
+    }
+    rebootReqMs = _rebootRequestMillis;
+    portEXIT_CRITICAL(&_otaMux);
+
+    if (needsDraw) {
+        if (stateSnap == OTAState::ERROR) {
+            drawUpdateScreen("OTA Error!", progressSnap);
+        } else if (stateSnap == OTAState::SUCCESS_WAITING_REBOOT) {
             drawUpdateScreen("Success! Rebooting...", 100);
-        } else if (_otaState == OTAState::START) {
+        } else if (stateSnap == OTAState::START) {
             drawUpdateScreen("Update Started", 0);
         } else {
-            drawUpdateScreen("Updating...", _otaProgress);
+            drawUpdateScreen("Updating...", progressSnap);
         }
     }
 
-    if (_rebootRequestMillis > 0) {
-        if (millis() - _rebootRequestMillis > 2000) {
+    if (rebootReqMs > 0) {
+        if (millis() - rebootReqMs > 2000) {
             debugPrint(DebugFeature::WIFI_MANAGER, "Rebooting now...");
             ESP.restart();
         }
@@ -462,46 +597,42 @@ void WiFiManager::handleOTA() {
 }
 
 bool WiFiManager::isOTAInProgress() const {
-    return _otaInProgress;
+    portENTER_CRITICAL(&_otaMux);
+    bool inProgress = _otaInProgress;
+    portEXIT_CRITICAL(&_otaMux);
+    return inProgress;
 }
 
-void WiFiManager::WiFiGotIPWrapper(WiFiEvent_t event, WiFiEventInfo_t info) { if (_instance) _instance->handleWiFiGotIP(event, info); }
 void WiFiManager::WiFiEventWrapper(WiFiEvent_t event, WiFiEventInfo_t info) { if (_instance) _instance->handleWiFiEvent(event, info); }
-
-void WiFiManager::handleWiFiGotIP(WiFiEvent_t event, WiFiEventInfo_t info) {
-    debugPrint(DebugFeature::WIFI_MANAGER,"WiFi connected");
-    debugPrint(DebugFeature::WIFI_MANAGER,"IP address: ");
-    char ipBuf[16];
-    IPAddress ip(info.got_ip.ip_info.ip.addr);
-    snprintf(ipBuf, sizeof(ipBuf), "%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
-    debugPrint(DebugFeature::WIFI_MANAGER, ipBuf);
-    debugPrint(DebugFeature::WIFI_MANAGER,"RSSI: ");
-    char rssiBuf[16];
-    snprintf(rssiBuf, sizeof(rssiBuf), "%d", WiFi.RSSI());
-    debugPrint(DebugFeature::WIFI_MANAGER, rssiBuf);
-}
 
 void WiFiManager::handleWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
     debugPrintf(DebugFeature::WIFI_MANAGER,"[WiFi-event] event: %d\r\n", event);
     switch (event) {
-        case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+        case ARDUINO_EVENT_WIFI_STA_DISCONNECTED: {
+            uint8_t reason = info.wifi_sta_disconnected.reason;
+            const char* reasonName = WiFi.STA.disconnectReasonName(static_cast<wifi_err_reason_t>(reason));
             _failedConnectionAttempts++;
-            debugPrintf(DebugFeature::WIFI_MANAGER,"WiFi Disconnected. Attempt %d/%d...\r\n", _failedConnectionAttempts, MAX_WIFI_ATTEMPTS);
-            if (_failedConnectionAttempts >= MAX_WIFI_ATTEMPTS) {
-                debugPrint(DebugFeature::WIFI_MANAGER,"Max WiFi connection attempts reached. Disabling WiFi.");
-                enableWiFi(false);
+            debugPrintf(DebugFeature::WIFI_MANAGER,
+                        "WiFi Disconnected (reason=%u: %s). Attempt %d/%d...\r\n",
+                        static_cast<unsigned>(reason),
+                        reasonName ? reasonName : "UNKNOWN",
+                        _failedConnectionAttempts, MAX_WIFI_ATTEMPTS);
+            if (_wifiEnabledByUser && _failedConnectionAttempts >= MAX_WIFI_ATTEMPTS && _nextRetryMillis == 0) {
+                debugPrint(DebugFeature::WIFI_MANAGER, "Max fast WiFi attempts reached; retrying in 60s (preference kept ENABLED).");
+                WiFi.disconnect(false);
+                _nextRetryMillis = millis() + WIFI_RETRY_BACKOFF_MS;
             }
             break;
+        }
         case ARDUINO_EVENT_WIFI_STA_START:
              debugPrint(DebugFeature::WIFI_MANAGER,"WiFi Station Started.");
              break;
         case ARDUINO_EVENT_WIFI_STA_GOT_IP: {
              _failedConnectionAttempts = 0;
-             debugPrint(DebugFeature::WIFI_MANAGER,"Obtained IP address via generic handler: ");
-             char ipBuf[16];
-             IPAddress ip = WiFi.localIP();
-             snprintf(ipBuf, sizeof(ipBuf), "%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
-             debugPrint(DebugFeature::WIFI_MANAGER, ipBuf);
+             _nextRetryMillis = 0;
+             IPAddress ip(info.got_ip.ip_info.ip.addr);
+             debugPrintf(DebugFeature::WIFI_MANAGER, "WiFi connected | IP: %u.%u.%u.%u | RSSI: %d\r\n",
+                         ip[0], ip[1], ip[2], ip[3], WiFi.RSSI());
              break;
         }
        default: break;
@@ -554,69 +685,87 @@ void WiFiManager::handleUpdateStart() {
         forwardedSerial_ptr->enableWebSerial(false);
     }
 
+    portENTER_CRITICAL(&_otaMux);
     _otaInProgress = true;
     _otaProgress = 0;
-    
     _otaState = OTAState::START;
     _otaBytesWritten = 0;
     _otaTotalBytes = 0;
     _otaErrorMsg[0] = '\0';
     _rebootRequestMillis = 0;
     _lastReportedProgress = 255;
-
     _otaNeedsDraw = true;
+    portEXIT_CRITICAL(&_otaMux);
 }
 
 void WiFiManager::handleUpdateEnd(bool success) {
     if (success) {
         debugPrint(DebugFeature::WIFI_MANAGER, "OTA update finished! Waiting for reboot...");
+        unsigned long now = millis();
+        portENTER_CRITICAL(&_otaMux);
         _otaState = OTAState::SUCCESS_WAITING_REBOOT;
-        _rebootRequestMillis = millis(); 
-        
+        _rebootRequestMillis = now;
         _otaNeedsDraw = true;
-        _otaInProgress = true; 
+        _otaInProgress = true;
+        portEXIT_CRITICAL(&_otaMux);
     } else {
         debugPrint(DebugFeature::WIFI_MANAGER, "OTA update failed!");
+        portENTER_CRITICAL(&_otaMux);
         _otaState = OTAState::ERROR;
         _otaNeedsDraw = true;
-        
-        _otaInProgress = false; 
+        _otaInProgress = false;
+        portEXIT_CRITICAL(&_otaMux);
+        if (forwardedSerial_ptr) {
+            forwardedSerial_ptr->enableWebSerial(true);
+        }
     }
 }
 
 void WiFiManager::handleUpdateProgress(uint32_t current, uint32_t final) {
+    uint8_t newProgress = (final > 0) ? static_cast<uint8_t>((static_cast<uint64_t>(current) * 100ULL) / final) : 0;
+    bool shouldLog = false;
+
+    portENTER_CRITICAL(&_otaMux);
     _otaState = OTAState::PROGRESS;
     _otaBytesWritten = current;
     _otaTotalBytes = final;
 
-    uint8_t newProgress = (final > 0) ? (current * 100) / final : 0;
-
-    if (newProgress != _lastReportedProgress) {
-        _lastReportedProgress = newProgress;
+    if (newProgress != _otaProgress) {
         _otaProgress = newProgress;
-        
-        if (newProgress - _lastReportedProgress >= 10 || newProgress == 100) {
-            debugPrintf(DebugFeature::WIFI_MANAGER, "OTA Progress: %u / %u (%d%%)\r\n", current, final, newProgress);
+
+        if (_lastReportedProgress == 255 || newProgress >= _lastReportedProgress + 10 || newProgress == 100) {
+            _lastReportedProgress = newProgress;
+            shouldLog = true;
         }
-        
-        if (newProgress % 5 == 0 || newProgress == 100) { 
-             _otaNeedsDraw = true;
+
+        if (newProgress % 5 == 0 || newProgress == 100) {
+            _otaNeedsDraw = true;
         }
+    }
+    portEXIT_CRITICAL(&_otaMux);
+
+    if (shouldLog) {
+        debugPrintf(DebugFeature::WIFI_MANAGER, "OTA Progress: %u / %u (%d%%)\r\n", current, final, newProgress);
     }
 }
 
 void WiFiManager::handleUpdateError(const char* errorMsg) {
+    char errorCopy[sizeof(_otaErrorMsg)];
+    portENTER_CRITICAL(&_otaMux);
     _otaState = OTAState::ERROR;
     if (errorMsg) {
         strncpy(_otaErrorMsg, errorMsg, sizeof(_otaErrorMsg) - 1);
         _otaErrorMsg[sizeof(_otaErrorMsg) - 1] = '\0';
     }
-    debugPrintf(DebugFeature::WIFI_MANAGER, "OTA Error: %s\r\n", _otaErrorMsg);
+    memcpy(errorCopy, _otaErrorMsg, sizeof(errorCopy));
     _otaInProgress = false;
+    _otaNeedsDraw = true;
+    portEXIT_CRITICAL(&_otaMux);
+    errorCopy[sizeof(errorCopy) - 1] = '\0';
+
+    debugPrintf(DebugFeature::WIFI_MANAGER, "OTA Error: %s\r\n", errorCopy);
 
     if (forwardedSerial_ptr) {
         forwardedSerial_ptr->enableWebSerial(true);
     }
-    
-    _otaNeedsDraw = true;
 }

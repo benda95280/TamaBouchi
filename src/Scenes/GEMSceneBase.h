@@ -8,9 +8,18 @@ class GEMSceneBase : public BaseGameScene {
 protected:
     static GEMSceneBase* _activeGemScene;
     GEMPage _mainMenuPage;
+    bool _menuItemsConfigured = false;
 
     virtual void onMenuSetup() = 0;
     virtual void onMenuEnter() {}
+    virtual void onRootCancel();
+
+    template <typename Derived, void (Derived::*Method)()>
+    static void invokeMember() {
+        if (_activeGemScene) {
+            (static_cast<Derived*>(_activeGemScene)->*Method)();
+        }
+    }
 
 public:
     GEMSceneBase();

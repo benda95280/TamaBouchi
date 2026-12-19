@@ -5,6 +5,7 @@
 #include "DebugUtils.h"
 #include "Helper/FastDraw.h"
 #include "Helper/AssetDrawer.h"
+#include "Helper/DrawColorGuard.h"
 #include "Helper/TrigUtils.h"
 
 ParticleSystem::ParticleSystem(Renderer& renderer, const uint8_t* defaultFont, FastRNG* rng)
@@ -25,55 +26,53 @@ void ParticleSystem::reset() {
     }
 }
 
-bool ParticleSystem::spawnParticle(float x, float y, float vx, float vy, unsigned long lifetimeMs,
-                                   char character, const uint8_t* font, DrawMode drawColor) {
-    int index = findInactiveParticle(); 
-    if (index == -1) return false;
+Particle* ParticleSystem::initParticleBase(float x, float y, float vx, float vy, unsigned long lifetimeMs, DrawMode drawColor) {
+    int index = findInactiveParticle();
+    if (index == -1) return nullptr;
 
-    Particle& p = _particlePool[index]; 
+    Particle& p = _particlePool[index];
     p.active = true;
     _activeMask |= (1UL << index);
 
-    p.x = x; p.y = y; 
-    p.vx = vx; p.vy = vy; 
-    p.spawnTime = millis(); 
-    p.lifetimeMs = lifetimeMs; 
-    p.visualType = ParticleVisualType::CHARACTER; 
-    p.character = character; 
-    p.font = font; 
-    p.drawColor = drawColor; 
-    p.assetData = nullptr; 
-    p.currentFrame = 0; 
-    p.lastFrameUpdateTime = 0;
+    p.x = x;
+    p.y = y;
+    p.vx = vx;
+    p.vy = vy;
+    p.spawnTime = millis();
+    p.lifetimeMs = lifetimeMs;
+    p.drawColor = drawColor;
+    p.currentFrame = 0;
+    return &p;
+}
+
+bool ParticleSystem::spawnParticle(float x, float y, float vx, float vy, unsigned long lifetimeMs,
+                                   char character, const uint8_t* font, DrawMode drawColor) {
+    Particle* p = initParticleBase(x, y, vx, vy, lifetimeMs, drawColor);
+    if (!p) return false;
+
+    p->visualType = ParticleVisualType::CHARACTER;
+    p->character = character;
+    p->font = font;
+    p->assetData = nullptr;
+    p->lastFrameUpdateTime = 0;
     return true;
 }
 
 bool ParticleSystem::spawnParticle(float x, float y, float vx, float vy, unsigned long lifetimeMs,
                                    const GraphicAssetData* asset, DrawMode drawColor) {
-    if (!asset || !asset->isValid()) return false; 
-    int index = findInactiveParticle(); 
-    if (index == -1) return false;
+    if (!asset || !asset->isValid()) return false;
+    Particle* p = initParticleBase(x, y, vx, vy, lifetimeMs, drawColor);
+    if (!p) return false;
 
-    Particle& p = _particlePool[index]; 
-    p.active = true;
-    _activeMask |= (1UL << index);
-
-    p.x = x; p.y = y; 
-    p.vx = vx; p.vy = vy; 
-    p.spawnTime = millis(); 
-    p.lifetimeMs = lifetimeMs; 
-    p.drawColor = drawColor; 
-    p.assetData = asset; 
-    p.character = ' '; 
-    p.font = nullptr;
-    if (asset->isSpritesheet()) { 
-        p.visualType = ParticleVisualType::ANIMATED_SPRITESHEET; 
-        p.currentFrame = 0; 
-        p.lastFrameUpdateTime = p.spawnTime; 
-    } else { 
-        p.visualType = ParticleVisualType::STATIC_BITMAP; 
-        p.currentFrame = 0; 
-        p.lastFrameUpdateTime = 0; 
+    p->assetData = asset;
+    p->character = ' ';
+    p->font = nullptr;
+    if (asset->isSpritesheet()) {
+        p->visualType = ParticleVisualType::ANIMATED_SPRITESHEET;
+        p->lastFrameUpdateTime = p->spawnTime;
+    } else {
+        p->visualType = ParticleVisualType::STATIC_BITMAP;
+        p->lastFrameUpdateTime = 0;
     }
     return true;
 }
@@ -87,11 +86,11 @@ void ParticleSystem::spawnAbsorbEffect(float targetX, float targetY, float sourc
         unsigned long lifetime;
 
         if (_rng) {
-            angle = angleToTarget + _rng->next(-45, 46) * (PI_F / 180.0f);
+            angle = angleToTarget + _rng->next(-45, 46) * DEG_TO_RAD_F;
             speed = 0.7f + _rng->nextFloat(0.0f, 0.51f);
             lifetime = 180 + _rng->next(0, 121);
         } else {
-            angle = angleToTarget + random(-45, 46) * (PI_F / 180.0f);
+            angle = angleToTarget + random(-45, 46) * DEG_TO_RAD_F;
             speed = 0.7f + (random(0, 51) / 100.0f);
             lifetime = 180 + random(0, 121);
         }
@@ -106,14 +105,20 @@ void ParticleSystem::spawnAbsorbEffect(float targetX, float targetY, float sourc
 void ParticleSystem::update(unsigned long currentTime, float deltaTime) {
     if (_activeMask == 0) return;
 
-    float clampedDelta = std::min(deltaTime, 100.0f);
-    float dtFactor = clampedDelta / 33.0f; 
+    static constexpr float MAX_DELTA_TIME_MS = 100.0f;
+    static constexpr float BASELINE_FRAME_MS = 33.0f;
+    static constexpr float OFFSCREEN_MARGIN_PX = 10.0f;
+
+    float clampedDelta = std::min(deltaTime, MAX_DELTA_TIME_MS);
+    float dtFactor = clampedDelta / BASELINE_FRAME_MS; 
 
     int w = _renderer.getWidth();
     int h = _renderer.getHeight();
 
-    for (int i = 0; i < MAX_PARTICLES; i++) {
-        if (!(_activeMask & (1UL << i))) continue;
+    uint32_t m = _activeMask;
+    while (m) {
+        int i = __builtin_ctz(m);
+        m &= (m - 1u);
 
         Particle& p = _particlePool[i];
 
@@ -127,7 +132,8 @@ void ParticleSystem::update(unsigned long currentTime, float deltaTime) {
         p.x += p.vx * dtFactor;
         p.y += p.vy * dtFactor;
         
-        if (p.x < -10.0f || p.x > (float)w + 10.0f || p.y < -10.0f || p.y > (float)h + 10.0f) {
+        if (p.x < -OFFSCREEN_MARGIN_PX || p.x > (float)w + OFFSCREEN_MARGIN_PX ||
+            p.y < -OFFSCREEN_MARGIN_PX || p.y > (float)h + OFFSCREEN_MARGIN_PX) {
             p.active = false;
             _activeMask &= ~(1UL << i);
             continue;
@@ -153,11 +159,14 @@ void ParticleSystem::draw() {
 
     FastDraw::init(u8g2);
 
-    uint8_t originalDrawColor = u8g2->getDrawColor();
+    DrawColorGuard colorGuard(u8g2);
     const uint8_t* currentFont = nullptr;
+    uint8_t lastDrawColor = 0xFF;
 
-    for (int i = 0; i < MAX_PARTICLES; i++) {
-        if (!(_activeMask & (1UL << i))) continue;
+    uint32_t m = _activeMask;
+    while (m) {
+        int i = __builtin_ctz(m);
+        m &= (m - 1u);
 
         const Particle& p = _particlePool[i];
 
@@ -169,7 +178,11 @@ void ParticleSystem::draw() {
             continue;
         }
 
-        u8g2->setDrawColor(static_cast<uint8_t>(p.drawColor));
+        uint8_t drawColor = static_cast<uint8_t>(p.drawColor);
+        if (drawColor != lastDrawColor) {
+            u8g2->setDrawColor(drawColor);
+            lastDrawColor = drawColor;
+        }
 
         switch(p.visualType) {
             case ParticleVisualType::CHARACTER:
@@ -200,5 +213,4 @@ void ParticleSystem::draw() {
     if (_defaultFont) {
          u8g2->setFont(_defaultFont);
     }
-    u8g2->setDrawColor(originalDrawColor);
 }

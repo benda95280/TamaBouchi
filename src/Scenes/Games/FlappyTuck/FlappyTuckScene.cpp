@@ -117,18 +117,16 @@ void FlappyTuckScene::configurePipe(Pipe& pipe) {
 }
 
 void FlappyTuckScene::addPipeObject(int xPos) {
+    int slot = getInactiveSlot(pipeActive);
+    if (slot == -1) return;
+
     int pipeWidth = getPipeWidth();
     int pipeGap = getPipeGap();
     int pipeGapY = random(TOP_BOTTOM_PADDING, SCREEN_HEIGHT - pipeGap - TOP_BOTTOM_PADDING);
 
-    for (int i = 0; i < MAX_PIPES; ++i) {
-        if (!pipeActive[i]) {
-            pipes[i].spawn(xPos, SCREEN_HEIGHT, pipeGapY, pipeWidth, pipeGap);
-            configurePipe(pipes[i]);
-            pipeActive[i] = true;
-            break;
-        }
-    }
+    pipes[slot].spawn(xPos, SCREEN_HEIGHT, pipeGapY, pipeWidth, pipeGap);
+    configurePipe(pipes[slot]);
+    pipeActive[slot] = true;
 }
 
 void FlappyTuckScene::ensureObjectDensity() {
@@ -181,15 +179,6 @@ void FlappyTuckScene::onEnter() {
         _highScore = _gameContext->gameStats->FlappyTuckHighScore; 
     }
     resetGame(); 
-    _wasPausedByFatigue = false;
-
-    unsigned long currentTime = millis();
-    _lastCoinSpawnTime = currentTime;
-    _nextCoinSpawnInterval = random(MIN_COIN_SPAWN_INTERVAL_MS, MAX_COIN_SPAWN_INTERVAL_MS + 1);
-    _lastPowerUpSpawnTime = currentTime + 5000; 
-    _nextPowerUpSpawnInterval = random(MIN_POWERUP_SPAWN_INTERVAL_MS, MAX_POWERUP_SPAWN_INTERVAL_MS + 1);
-    _lastEnemySpawnTime = currentTime + 2000; 
-    _nextEnemySpawnInterval = random(MIN_ENEMY_SPAWN_INTERVAL_MS, MAX_ENEMY_SPAWN_INTERVAL_MS + 1);
 }
 
 void FlappyTuckScene::flap() { if (!gameIsOver && !isGamePausedByFatigue() && !isFatigueDialogActive()) birdVelocity = JUMP_FORCE; } 
@@ -200,11 +189,6 @@ void FlappyTuckScene::onSceneUpdate(unsigned long deltaTime) {
     if ((getDialogBox() && getDialogBox()->isActive()) || isGamePausedByFatigue()) {
         return;
     }
-
-    if (_wasPausedByFatigue && !isGamePausedByFatigue() && !isFatigueDialogActive()) { 
-        debugPrint(DebugFeature::SCENES, "FlappyTuckScene specific resume logic (if any).");
-    }
-    _wasPausedByFatigue = isGamePausedByFatigue();
 
     unsigned long currentTime = _gameContext ? _gameContext->currentTime : millis();
 
@@ -347,13 +331,11 @@ int FlappyTuckScene::getPipeWidth() {
 
 void FlappyTuckScene::onGamePausedByFatigue() {
     GameScene::onGamePausedByFatigue(); 
-    _wasPausedByFatigue = true;
     debugPrint(DebugFeature::SCENES, "FlappyTuckScene: Paused by fatigue.");
 }
 
 void FlappyTuckScene::onGameResumedFromFatiguePause() {
     GameScene::onGameResumedFromFatiguePause(); 
-    _wasPausedByFatigue = false;
     debugPrint(DebugFeature::SCENES, "FlappyTuckScene: Resumed from fatigue pause.");
 }
 
@@ -455,8 +437,10 @@ void FlappyTuckScene::spawnFlyingEnemy() {
 
 void FlappyTuckScene::updateEnemies(unsigned long deltaTime) {
     int currentScreenSpeedAdj = _isSlowMotionActive ? std::max(1, pipeSpeed / 2) : pipeSpeed;
+    float speedScale = _isSlowMotionActive ? 0.5f : 1.0f;
     for (int i = 0; i < MAX_ENEMIES; ++i) {
         if (enemyActive[i]) {
+            enemiesPool[i].setSpeedScale(speedScale);
             enemiesPool[i].update(currentScreenSpeedAdj, deltaTime);
             if (enemiesPool[i].isOffScreen()) {
                 enemyActive[i] = false;
@@ -503,37 +487,46 @@ void FlappyTuckScene::manageObjectSpawning(unsigned long currentTime) {
 }
 void FlappyTuckScene::drawUI(Renderer& renderer) { 
     renderer.setFont(FONT_MEDIUM); 
+    U8G2* u8g2 = static_cast<U8G2*>(renderer.getNativeDisplay());
+    auto textWidth = [u8g2](const char* s, int fallbackCharW) -> int {
+        return u8g2 ? static_cast<int>(u8g2->getStrWidth(s)) : static_cast<int>(strlen(s)) * fallbackCharW;
+    };
     char buffer[20];
     snprintf(buffer, sizeof(buffer), "%d", pipePassed);
-    renderer.drawTextSafe(SCREEN_WIDTH - (strlen(buffer) * 5) - 2, 1, buffer); 
+    renderer.drawTextSafe(SCREEN_WIDTH - textWidth(buffer, 5) - 2, 1, buffer); 
     snprintf(buffer, sizeof(buffer), "L:%d", currentLevel);
     renderer.drawTextSafe(2, 1, buffer);
-    snprintf(buffer, sizeof(buffer), "C:%u", _sessionCoins);
+    snprintf(buffer, sizeof(buffer), "C:%lu", static_cast<unsigned long>(_sessionCoins));
     renderer.drawTextSafe(2, SCREEN_HEIGHT - 8, buffer);
-    snprintf(buffer, sizeof(buffer), "H:%u", _highScore);
-    renderer.drawTextSafe(SCREEN_WIDTH - (strlen(buffer) * 5) - 2, SCREEN_HEIGHT - 8, buffer);
+    snprintf(buffer, sizeof(buffer), "H:%lu", static_cast<unsigned long>(_highScore));
+    renderer.drawTextSafe(SCREEN_WIDTH - textWidth(buffer, 5) - 2, SCREEN_HEIGHT - 8, buffer);
 
     if (_isGhostModeActive || _isSlowMotionActive) {
         unsigned long now = millis();
         unsigned long timeLeft = (_powerUpEndTime > now) ? (_powerUpEndTime - now) / 1000 : 0;
         const char* pType = _isGhostModeActive ? "G" : "S";
         snprintf(buffer, sizeof(buffer), "%s:%lu", pType, timeLeft);
-        renderer.drawTextSafe(SCREEN_WIDTH / 2 - (strlen(buffer) * 5 / 2), 1, buffer);
+        renderer.drawTextSafe((SCREEN_WIDTH - textWidth(buffer, 5)) / 2, 1, buffer);
     }
 }
 
 void FlappyTuckScene::drawGameOverScreen(Renderer& renderer) { 
     renderer.setFont(FONT_MEDIUM); 
+    U8G2* u8g2 = static_cast<U8G2*>(renderer.getNativeDisplay());
+    auto centerX = [u8g2](const char* s) -> int {
+        int w = u8g2 ? static_cast<int>(u8g2->getStrWidth(s)) : static_cast<int>(strlen(s)) * 6;
+        return (SCREEN_WIDTH - w) / 2;
+    };
     int y_pos = SCREEN_HEIGHT / 2 - 24; 
     char buffer[30];
     snprintf(buffer, sizeof(buffer), "Game Over!");
-    renderer.drawTextSafe(SCREEN_WIDTH/2 - (strlen(buffer)*6/2), y_pos, buffer); y_pos += 10;
+    renderer.drawTextSafe(centerX(buffer), y_pos, buffer); y_pos += 10;
     snprintf(buffer, sizeof(buffer), "Level: %d", currentLevel);
-    renderer.drawTextSafe(SCREEN_WIDTH/2 - (strlen(buffer)*6/2), y_pos, buffer); y_pos += 10;
+    renderer.drawTextSafe(centerX(buffer), y_pos, buffer); y_pos += 10;
     snprintf(buffer, sizeof(buffer), "Score: %d", pipePassed);
-    renderer.drawTextSafe(SCREEN_WIDTH/2 - (strlen(buffer)*6/2), y_pos, buffer); y_pos += 10;
-    snprintf(buffer, sizeof(buffer), "Coins: %u", _sessionCoins);
-    renderer.drawTextSafe(SCREEN_WIDTH/2 - (strlen(buffer)*6/2), y_pos, buffer); y_pos += 10;
-    snprintf(buffer, sizeof(buffer), "Best: %u", _highScore);
-    renderer.drawTextSafe(SCREEN_WIDTH/2 - (strlen(buffer)*6/2), y_pos, buffer);
+    renderer.drawTextSafe(centerX(buffer), y_pos, buffer); y_pos += 10;
+    snprintf(buffer, sizeof(buffer), "Coins: %lu", static_cast<unsigned long>(_sessionCoins));
+    renderer.drawTextSafe(centerX(buffer), y_pos, buffer); y_pos += 10;
+    snprintf(buffer, sizeof(buffer), "Best: %lu", static_cast<unsigned long>(_highScore));
+    renderer.drawTextSafe(centerX(buffer), y_pos, buffer);
 }

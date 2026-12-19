@@ -163,84 +163,34 @@ bool BenchPage7_CompressClip::clip_LiangBarsky(int& x1, int& y1, int& x2, int& y
 
 void BenchPage7_CompressClip::run(const BenchmarkTestData& data) {
     uint8_t outBuf[2048];
+    constexpr int kRleIters = 500;
+    constexpr int kClipIters = BenchmarkTestData::BENCH_ITERATIONS / 10;
 
-    // 1. RLE Byte Scan (BASELINE)
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < 500; ++i) {
-            rleCompress_ByteScan(data.curBuffer.data(), 1024, outBuf);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[0] = { "RLE (Byte)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / 500.0f, 1.0f };
-    }
+    _results[0] = runBenchmarkVoid("RLE (Byte)", kRleIters, static_cast<float>(kRleIters), 0.0f, [&](int) {
+        rleCompress_ByteScan(data.curBuffer.data(), 1024, outBuf);
+    });
+    _results[1] = runBenchmarkVoid("RLE (W32Skip)", kRleIters, static_cast<float>(kRleIters), _results[0].avgCycles, [&](int) {
+        rleCompress_Word32Skip(data.curBuffer.data(), 1024, outBuf);
+    });
+    _results[2] = runBenchmarkVoid("RLE (W64Skip)", kRleIters, static_cast<float>(kRleIters), _results[0].avgCycles, [&](int) {
+        rleCompress_Word64Skip(data.curBuffer.data(), 1024, outBuf);
+    });
+    _results[3] = runBenchmarkVoid("RLE (Fused 1P)", kRleIters, static_cast<float>(kRleIters), _results[0].avgCycles, [&](int) {
+        rle_FusedOnePass(data.curBuffer.data(), data.prevBuffer.data(), 1024, outBuf);
+    });
 
-    // 2. RLE Word32 Skip (Safe Aligned)
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < 500; ++i) {
-            rleCompress_Word32Skip(data.curBuffer.data(), 1024, outBuf);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[1] = { "RLE (W32Skip)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / 500.0f, _results[0].avgCycles / (static_cast<float>(diff) / 500.0f) };
-    }
+    auto clipTest = [&](auto fn, int i) {
+        int x1 = (i * 13) % 200 - 30;
+        int y1 = (i * 29) % 100 - 20;
+        int x2 = (i * 37) % 200 - 30;
+        int y2 = (i * 47) % 100 - 20;
+        fn(x1, y1, x2, y2);
+    };
 
-    // 3. RLE Word64 Skip (Safe Aligned)
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < 500; ++i) {
-            rleCompress_Word64Skip(data.curBuffer.data(), 1024, outBuf);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[2] = { "RLE (W64Skip)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / 500.0f, _results[0].avgCycles / (static_cast<float>(diff) / 500.0f) };
-    }
-
-    // 4. RLE Fused One-Pass (Safe Aligned)
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < 500; ++i) {
-            rle_FusedOnePass(data.curBuffer.data(), data.prevBuffer.data(), 1024, outBuf);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[3] = { "RLE (Fused 1P)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / 500.0f, _results[0].avgCycles / (static_cast<float>(diff) / 500.0f) };
-    }
-
-    // 5. Cohen-Sutherland Clipping (BASELINE)
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS / 10; ++i) {
-            int x1 = (i * 13) % 200 - 30;
-            int y1 = (i * 29) % 100 - 20;
-            int x2 = (i * 37) % 200 - 30;
-            int y2 = (i * 47) % 100 - 20;
-            clip_CohenSutherland(x1, y1, x2, y2);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[4] = { "Clip(Cohen-S)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (BenchmarkTestData::BENCH_ITERATIONS / 10), 1.0f };
-    }
-
-    // 6. Liang-Barsky Clipping
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS / 10; ++i) {
-            int x1 = (i * 13) % 200 - 30;
-            int y1 = (i * 29) % 100 - 20;
-            int x2 = (i * 37) % 200 - 30;
-            int y2 = (i * 47) % 100 - 20;
-            clip_LiangBarsky(x1, y1, x2, y2);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[5] = { "Clip(Liang-B)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (BenchmarkTestData::BENCH_ITERATIONS / 10), _results[4].avgCycles / (static_cast<float>(diff) / (BenchmarkTestData::BENCH_ITERATIONS / 10)) };
-    }
+    _results[4] = runBenchmarkVoid("Clip(Cohen-S)", kClipIters, static_cast<float>(kClipIters), 0.0f, [&](int i) {
+        clipTest(clip_CohenSutherland, i);
+    });
+    _results[5] = runBenchmarkVoid("Clip(Liang-B)", kClipIters, static_cast<float>(kClipIters), _results[4].avgCycles, [&](int i) {
+        clipTest(clip_LiangBarsky, i);
+    });
 }

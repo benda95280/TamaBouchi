@@ -49,14 +49,36 @@ void SceneAction::registerSceneInputs()
     registerInput(EDGE_Button::OK, EDGE_Event::LONG_PRESS, [this]() { onLongPressExit(); }, DLG_KEY_CANCEL);
 }
 
-void SceneAction::onSceneEnter()
+void SceneAction::switchToContext(ActionMenuContext context)
 {
-    debugPrint(DebugFeature::SCENES, "SceneAction::onSceneEnter");
-    _currentContext = ActionMenuContext::MAIN;
+    _currentContext = context;
     setupGridForContext(_currentContext);
     _selectedCol = 0;
     _selectedRow = 0;
     updateHoveredItemName();
+}
+
+bool SceneAction::handleContextNavigation(GridAction action)
+{
+    if (action == GridAction::GOTO_CLEANING_MENU) {
+        switchToContext(ActionMenuContext::CLEANING);
+        return true;
+    }
+    if (action == GridAction::GOTO_MEDICINE_MENU) {
+        switchToContext(ActionMenuContext::MEDICINE);
+        return true;
+    }
+    if (action == GridAction::BACK_TO_MAIN) {
+        switchToContext(ActionMenuContext::MAIN);
+        return true;
+    }
+    return false;
+}
+
+void SceneAction::onSceneEnter()
+{
+    debugPrint(DebugFeature::SCENES, "SceneAction::onSceneEnter");
+    switchToContext(ActionMenuContext::MAIN);
     _pendingAction = GridAction::NONE;
     _animatingIconIndex = -1;
     _clickAnimation.reset();
@@ -91,36 +113,11 @@ void SceneAction::onSceneUpdate(unsigned long deltaTime)
             _clickAnimation.reset();
             _animatingIconIndex = -1;
 
-            if (completedAction == GridAction::GOTO_CLEANING_MENU)
-            {
-                _currentContext = ActionMenuContext::CLEANING;
-                setupGridForContext(_currentContext);
-                _selectedCol = 0;
-                _selectedRow = 0;
-                updateHoveredItemName();
-            }
-            else if (completedAction == GridAction::GOTO_MEDICINE_MENU)
-            {
-                _currentContext = ActionMenuContext::MEDICINE;
-                setupGridForContext(_currentContext);
-                _selectedCol = 0;
-                _selectedRow = 0;
-                updateHoveredItemName();
-            }
-            else if (completedAction == GridAction::BACK_TO_MAIN)
-            {
-                _currentContext = ActionMenuContext::MAIN;
-                setupGridForContext(_currentContext);
-                _selectedCol = 0;
-                _selectedRow = 0;
-                updateHoveredItemName();
-            }
-            else if (completedAction != GridAction::NONE)
+            if (!handleContextNavigation(completedAction) && completedAction != GridAction::NONE)
             {
                 performGridAction(completedAction);
+                updateHoveredItemName();
             }
-
-            updateHoveredItemName();
         }
     }
 }
@@ -209,8 +206,6 @@ void SceneAction::moveSelection(int colDelta, int rowDelta) {
 
 void SceneAction::onNavLeft() { moveSelection(-1, 0); }
 void SceneAction::onNavRight() { moveSelection(1, 0); }
-void SceneAction::onNavUp() { moveSelection(0, -1); }
-void SceneAction::onNavDown() { moveSelection(0, 1); }
 
 void SceneAction::onSelect()
 {
@@ -240,31 +235,7 @@ void SceneAction::onSelect()
     else
     {
         debugPrint(DebugFeature::SCENES, "Error: GameContext or Renderer null, cannot create click animation. Performing action directly.");
-        if (_pendingAction == GridAction::GOTO_CLEANING_MENU)
-        {
-            _currentContext = ActionMenuContext::CLEANING;
-            setupGridForContext(_currentContext);
-            _selectedCol = 0;
-            _selectedRow = 0;
-            updateHoveredItemName();
-        }
-        else if (_pendingAction == GridAction::GOTO_MEDICINE_MENU)
-        {
-            _currentContext = ActionMenuContext::MEDICINE;
-            setupGridForContext(_currentContext);
-            _selectedCol = 0;
-            _selectedRow = 0;
-            updateHoveredItemName();
-        }
-        else if (_pendingAction == GridAction::BACK_TO_MAIN)
-        {
-            _currentContext = ActionMenuContext::MAIN;
-            setupGridForContext(_currentContext);
-            _selectedCol = 0;
-            _selectedRow = 0;
-            updateHoveredItemName();
-        }
-        else if (_pendingAction != GridAction::NONE)
+        if (!handleContextNavigation(_pendingAction) && _pendingAction != GridAction::NONE)
         {
             performGridAction(_pendingAction);
         }
@@ -286,11 +257,7 @@ void SceneAction::onLongPressExit()
         if (_currentContext != ActionMenuContext::MAIN)
         {
             debugPrint(DebugFeature::SCENES, "SceneAction: Long press exit from submenu -> MAIN ACTION MENU.");
-            _currentContext = ActionMenuContext::MAIN;
-            setupGridForContext(_currentContext);
-            _selectedCol = 0;
-            _selectedRow = 0;
-            updateHoveredItemName();
+            switchToContext(ActionMenuContext::MAIN);
         }
         else
         {
@@ -355,22 +322,18 @@ void SceneAction::performGridAction(GridAction action)
         break;
     case GridAction::CLEANING_BROSSE:
         doCleaningBrosse(gameStats);
-        stateChanged = true;
         getDialogBox()->showTemporary("Brushed!");
         break;
     case GridAction::CLEANING_PAPIER:
         doCleaningPapier(gameStats);
-        stateChanged = true;
         getDialogBox()->showTemporary("Wiped!");
         break;
     case GridAction::CLEANING_DENTIFRICE:
         doCleaningDentifrice(gameStats);
-        stateChanged = true;
         getDialogBox()->showTemporary("Teeth brushed!");
         break;
     case GridAction::CLEANING_SERVIETTE:
         doCleaningServiette(gameStats);
-        stateChanged = true;
         getDialogBox()->showTemporary("Dried!");
         break;
     case GridAction::MEDICINE_FIOLE:
@@ -383,13 +346,9 @@ void SceneAction::performGridAction(GridAction action)
         break;
     case GridAction::MEDICINE_PANSEMENT:
         doMedicinePansement(gameStats);
-        stateChanged = true;
-        getDialogBox()->showTemporary("Ouch!");
         break;
     case GridAction::MEDICINE_BANDAGE:
         doMedicineBandage(gameStats);
-        stateChanged = true;
-        getDialogBox()->showTemporary("All wrapped up!");
         break;
     case GridAction::MEDICINE_GELULE:
         doMedicineGelule(gameStats);
@@ -397,8 +356,6 @@ void SceneAction::performGridAction(GridAction action)
         break;
     case GridAction::MEDICINE_THERMOMETRE:
         doMedicineThermometre(gameStats);
-        stateChanged = true;
-        getDialogBox()->showTemporary("Checking...");
         break;
     case GridAction::PLACEHOLDER_5:
         debugPrint(DebugFeature::SCENES, "ACTION: Placeholder 5 selected");
@@ -437,8 +394,8 @@ void SceneAction::performGridAction(GridAction action)
 void SceneAction::doCleaningDouche(GameStats* gs)
 {
     debugPrint(DebugFeature::SCENES, "Cleaning: Douche selected (Shower)");
-    gs->setDirty(std::max(0, (int)gs->dirty - 30));
-    gs->setHappiness(std::min((uint8_t)100, (uint8_t)(gs->happiness + 5)));
+    gs->setDirty(GameMath::applyStatDelta(gs->dirty, -30, GameStats::STAT_MAX_GENERAL));
+    gs->setHappiness(GameMath::applyStatDelta(gs->happiness, 5, GameStats::STAT_MAX_GENERAL));
     debugPrint(DebugFeature::SCENES, "Shower given!");
 }
 bool SceneAction::doCleaningToilet(GameStats* gs)
@@ -447,7 +404,7 @@ bool SceneAction::doCleaningToilet(GameStats* gs)
     if (gs->poopCount > 0)
     {
         gs->setPoopCount(0);
-        gs->setDirty(std::max(0, (int)gs->dirty - 50));
+        gs->setDirty(GameMath::applyStatDelta(gs->dirty, -50, GameStats::STAT_MAX_GENERAL));
         debugPrint(DebugFeature::SCENES, "Poop cleaned via Toilet!");
         return true;
     }
@@ -464,41 +421,40 @@ void SceneAction::doCleaningPapier(GameStats* gs) { debugPrint(DebugFeature::SCE
 void SceneAction::doCleaningDentifrice(GameStats* gs) { debugPrint(DebugFeature::SCENES, "Cleaning: Dentifrice (Toothpaste) - Action TBD"); }
 void SceneAction::doCleaningServiette(GameStats* gs) { debugPrint(DebugFeature::SCENES, "Cleaning: Serviette (Towel) - Action TBD"); }
 
-void SceneAction::doMedicineFiole(GameStats* gs)
+void SceneAction::applyMedicine(GameStats* gs, const char* logName, bool canCure, uint8_t healthGain,
+                                uint8_t happinessGain, const char* curedMsg, const char* curedLog)
 {
-    debugPrint(DebugFeature::SCENES, "Medicine: Fiole selected");
-    if (gs->sickness == Sickness::VOMIT || gs->sickness == Sickness::DIARRHEA)
+    debugPrintf(DebugFeature::SCENES, "Medicine: %s selected\r\n", logName);
+    if (canCure)
     {
         gs->setSickness(Sickness::NONE);
-        gs->setHealth(std::min((uint8_t)100, (uint8_t)(gs->health + 15)));
-        debugPrint(DebugFeature::SCENES, "Vial administered, sickness cured.");
+        if (healthGain > 0) {
+            gs->setHealth(GameMath::applyStatDelta(gs->health, healthGain, GameStats::STAT_MAX_GENERAL));
+        }
+        if (happinessGain > 0) {
+            gs->setHappiness(GameMath::applyStatDelta(gs->happiness, happinessGain, GameStats::STAT_MAX_GENERAL));
+        }
+        debugPrint(DebugFeature::SCENES, curedLog);
         if (getDialogBox())
-            getDialogBox()->showTemporary("Cured!");
+            getDialogBox()->showTemporary(curedMsg);
     }
     else
     {
-        debugPrint(DebugFeature::SCENES, "Vial had no effect.");
+        debugPrintf(DebugFeature::SCENES, "%s had no effect.\r\n", logName);
         if (getDialogBox())
             getDialogBox()->showTemporary("No effect!");
     }
 }
+
+void SceneAction::doMedicineFiole(GameStats* gs)
+{
+    applyMedicine(gs, "Fiole", gs->sickness == Sickness::VOMIT || gs->sickness == Sickness::DIARRHEA,
+                  15, 0, "Cured!", "Vial administered, sickness cured.");
+}
 void SceneAction::doMedicineSeringue(GameStats* gs)
 {
-    debugPrint(DebugFeature::SCENES, "Medicine: Seringue selected");
-    if (gs->sickness == Sickness::COLD || gs->sickness == Sickness::HOT)
-    {
-        gs->setSickness(Sickness::NONE);
-        gs->setHealth(std::min((uint8_t)100, (uint8_t)(gs->health + 20)));
-        debugPrint(DebugFeature::SCENES, "Syringe administered, sickness cured.");
-        if (getDialogBox())
-            getDialogBox()->showTemporary("Cured!");
-    }
-    else
-    {
-        debugPrint(DebugFeature::SCENES, "Syringe had no effect.");
-        if (getDialogBox())
-            getDialogBox()->showTemporary("No effect!");
-    }
+    applyMedicine(gs, "Seringue", gs->sickness == Sickness::COLD || gs->sickness == Sickness::HOT,
+                  20, 0, "Cured!", "Syringe administered, sickness cured.");
 }
 void SceneAction::doMedicinePansement(GameStats* gs)
 {
@@ -514,22 +470,8 @@ void SceneAction::doMedicineBandage(GameStats* gs)
 }
 void SceneAction::doMedicineGelule(GameStats* gs)
 {
-    debugPrint(DebugFeature::SCENES, "Medicine: Gelule selected");
-    if (gs->sickness == Sickness::HEADACHE)
-    {
-        gs->setSickness(Sickness::NONE);
-        gs->setHealth(std::min((uint8_t)100, (uint8_t)(gs->health + 5)));
-        gs->setHappiness(std::min((uint8_t)100, (uint8_t)(gs->happiness + 10)));
-        debugPrint(DebugFeature::SCENES, "Pill administered, headache cured.");
-        if (getDialogBox())
-            getDialogBox()->showTemporary("Headache gone!");
-    }
-    else
-    {
-        debugPrint(DebugFeature::SCENES, "Pill had no effect.");
-        if (getDialogBox())
-            getDialogBox()->showTemporary("No effect!");
-    }
+    applyMedicine(gs, "Gelule", gs->sickness == Sickness::HEADACHE,
+                  5, 10, "Headache gone!", "Pill administered, headache cured.");
 }
 void SceneAction::doMedicineThermometre(GameStats* gs)
 {
@@ -679,4 +621,5 @@ void SceneAction::drawHoverText(Renderer &renderer)
     int textX = boxX + boxPadding;
     int textY = boxY + boxPadding;
     u8g2->drawStr(textX, textY, nameStr);
+    u8g2->setFontPosBaseline();
 }

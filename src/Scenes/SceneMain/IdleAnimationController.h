@@ -41,7 +41,7 @@ public:
     void draw();
     void reset();
     bool isAnimating() const;
-    CurrentIdleAnimType getActiveAnimationType() const { return _activeAnimType; }
+    CurrentIdleAnimType getActiveAnimType() const { return _activeAnimType; }
 
 private:
     Renderer *_renderer;
@@ -52,8 +52,6 @@ private:
 
     SnoozeStateInternal _snoozeState; // Use internal SnoozeState
     unsigned long _snoozeFrameEndTime;
-    const unsigned char *_snoozeBitmap1;
-    const unsigned char *_snoozeBitmap2;
 
     CurrentIdleAnimType _activeAnimType;
 

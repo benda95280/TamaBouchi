@@ -6,11 +6,11 @@
 
 NoneWeatherEffect::NoneWeatherEffect(GameContext& context) // Takes GameContext
     : WeatherEffectBase(context) { // Pass context to base
-    if (_context.serialForwarder) _context.serialForwarder->println("NoneWeatherEffect created");
+    debugPrint(DebugFeature::WEATHER, "NoneWeatherEffect created");
 }
 
 void NoneWeatherEffect::init(unsigned long currentTime) {
-    if (_context.serialForwarder) _context.serialForwarder->println("NoneWeatherEffect init");
+    debugPrint(DebugFeature::WEATHER, "NoneWeatherEffect init");
 }
 
 void NoneWeatherEffect::update(unsigned long currentTime) { }

@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include "System/GameContext.h"
+#include "System/HeapMonitor.h"
 
 /**
  * SystemCleanup - Manages graceful shutdown and emergency resource cleanup
@@ -14,9 +15,9 @@
  */
 class SystemCleanup {
 public:
-    // Emergency cleanup thresholds
-    static constexpr uint32_t HEAP_CRITICAL_THRESHOLD = 8000;    // Bytes - immediate action required
-    static constexpr uint32_t HEAP_WARNING_THRESHOLD = 15000;    // Bytes - skip non-critical ops
+    // Shared thresholds (single source of truth in HeapMonitor)
+    static constexpr uint32_t HEAP_CRITICAL_THRESHOLD = HeapMonitor::HEAP_CRITICAL_THRESHOLD;
+    static constexpr uint32_t HEAP_WARNING_THRESHOLD  = HeapMonitor::HEAP_WARNING_THRESHOLD;
     
     /**
      * Perform emergency cleanup when heap is critically low
@@ -36,12 +37,6 @@ public:
     };
     
     [[nodiscard]] static HeapStatus checkHeapStatus();
-    
-    /**
-     * Graceful shutdown of all subsystems
-     * Call before ESP.restart() or deep sleep
-     */
-    static void gracefulShutdown(GameContext& context);
 };
 
 #endif // SYSTEM_CLEANUP_H

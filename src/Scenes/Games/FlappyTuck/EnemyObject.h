@@ -20,7 +20,6 @@ public:
 
     // draw(), collidesWith(), isOffScreen(), getX(), getWidth() inherited from GameObjectBase
 
-    EnemyType getEnemyType() const { return _type; }
     GameObjectType getGameObjectType() const override { return GameObjectType::ENEMY; }
 
 protected:

@@ -90,10 +90,22 @@ enum class StringKey {
     MOON_LAST_QUARTER,
     MOON_WANING_CRESCENT,
 
+    // Additional UI / Status labels
+    STAT_FINE,
+    STAT_NA,
+    PREQUEL_STAGE4_SEGMENT_WOVEN,
+    WIFI_STATUS_ENABLED,
+    WIFI_STATUS_DISABLED,
+    WIFI_STATUS_DISCONNECTED,
+    WIFI_STATUS_CONNECT_FAIL,
+    WIFI_STATUS_CONN_LOST,
+    WIFI_STATUS_NO_SSID,
+    WIFI_STATUS_CONNECTING,
+
     _STRING_KEY_COUNT 
 };
 
-constexpr auto translations_en_arr = std::to_array<const char*>({
+inline constexpr auto translations_en_arr = std::to_array<const char*>({
     // ... (previous translations up to PREQUEL_STAGE4_INST_LINE3) ...
     "Stats", "Age", "Health", "Happy", "Dirty", "Sick", "Tired", "Weight", "Play", "Sleep", "Poop", "Hunger", "(Long OK=exit)",
     "None", "Cold", "Hot", "Diarrhea", "Vomit", "Headache", "Unknown",
@@ -135,10 +147,13 @@ constexpr auto translations_en_arr = std::to_array<const char*>({
     // Weather Names
     "Clear", "Sunny", "Cloudy", "Rainy", "Heavy Rain", "Snowy", "Heavy Snow", "Storm", "Rainbow", "Windy", "Fog", "Aurora", "Unknown",
     // Moon Phases
-    "New Moon", "Waxing Crescent", "First Quarter", "Waxing Gibbous", "Full Moon", "Waning Gibbous", "Last Quarter", "Waning Crescent"
+    "New Moon", "Waxing Crescent", "First Quarter", "Waxing Gibbous", "Full Moon", "Waning Gibbous", "Last Quarter", "Waning Crescent",
+    // Additional UI / Status labels
+    "Fine", "N/A", "Segment Woven!",
+    "Status: Enabled", "Status: Disabled", "Disconnected", "Connect Fail", "Conn Lost", "No SSID Avail", "Connecting..."
 });
 
-constexpr auto translations_fr_arr = std::to_array<const char*>({
+inline constexpr auto translations_fr_arr = std::to_array<const char*>({
     // ... (previous translations up to PREQUEL_STAGE4_INST_LINE3) ...
     "Stats", "Age", "Sante", "Bonheur", "Salete", "Malade", "Fatigue", "Poids", "Jeu", "Dodo", "Caca", "Faim", "(OK Long=sortir)",
     "Aucune", "Rhume", "Chaud", "Diarrhee", "Vomi", "Migraine", "Inconnue",
@@ -180,10 +195,16 @@ constexpr auto translations_fr_arr = std::to_array<const char*>({
     // Weather Names
     "Degage", "Ensoleille", "Nuageux", "Pluvieux", "Forte Pluie", "Neigeux", "Fortes Neiges", "Orage", "Arc-en-ciel", "Venteux", "Brouillard", "Aurore", "Inconnu",
     // Moon Phases
-    "Nouvelle lune", "Premier croissant", "Premier quartier", "Lune gibbeuse croissante", "Pleine lune", "Lune gibbeuse decroissante", "Dernier quartier", "Dernier croissant"
+    "Nouvelle lune", "Premier croissant", "Premier quartier", "Lune gibbeuse croissante", "Pleine lune", "Lune gibbeuse decroissante", "Dernier quartier", "Dernier croissant",
+    // Additional UI / Status labels
+    "Bien", "N/A", "Segment Tisse !",
+    "Statut: Actif", "Statut: Inactif", "Deconnecte", "Echec Conn.", "Conn. Perdue", "SSID Absent", "Connexion..."
 });
 
-constexpr auto language_tables = std::to_array<const char* const*>({
+static_assert(translations_en_arr.size() == static_cast<size_t>(StringKey::_STRING_KEY_COUNT), "EN translations count mismatch");
+static_assert(translations_fr_arr.size() == static_cast<size_t>(StringKey::_STRING_KEY_COUNT), "FR translations count mismatch");
+
+inline constexpr auto language_tables = std::to_array<const char* const*>({
     translations_en_arr.data(), 
     translations_fr_arr.data(), 
 });

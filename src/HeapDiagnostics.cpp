@@ -3,40 +3,6 @@
 
 extern SerialForwarder* forwardedSerial_ptr;
 
-/*
-heap_trace_record_t HeapDiagnostics::_trace_records[HeapDiagnostics::TRACE_ENTRIES];
-bool HeapDiagnostics::_is_tracing = false;
-
-void HeapDiagnostics::startTracing() {
-    if (_is_tracing) return;
-    
-    esp_err_t res = heap_trace_init(_trace_records, TRACE_ENTRIES);
-    if (res != ESP_OK) {
-        if (forwardedSerial_ptr) forwardedSerial_ptr->printf("Heap Trace Init Failed: %d\r\n", res);
-        return;
-    }
-    
-    heap_trace_start(HEAP_TRACE_LEAKS);
-    _is_tracing = true;
-    if (forwardedSerial_ptr) forwardedSerial_ptr->println("Heap Tracing STARTED (Leak mode)");
-}
-
-void HeapDiagnostics::stopTracing() {
-    if (!_is_tracing) return;
-    heap_trace_stop();
-    _is_tracing = false;
-    if (forwardedSerial_ptr) forwardedSerial_ptr->println("Heap Tracing STOPPED");
-}
-
-void HeapDiagnostics::dumpTrace() {
-    if (forwardedSerial_ptr) {
-        forwardedSerial_ptr->println("\r\n--- Heap Trace Dump ---");
-        heap_trace_dump();
-        forwardedSerial_ptr->println("--- End Trace Dump ---");
-    }
-}
-*/
-
 void HeapDiagnostics::printDetailedStats() {
     logHeapStats("Detailed Stats Request");
     
@@ -73,7 +39,7 @@ void HeapDiagnostics::logHeapStats(const char* label) {
     if (!forwardedSerial_ptr) return;
 
     forwardedSerial_ptr->printf("\r\n[HEAP LOG] %s\r\n", label);
-    forwardedSerial_ptr->printf("  Free Heap: %u\r\n", esp_get_free_heap_size());
-    forwardedSerial_ptr->printf("  Min Free Heap: %u\r\n", esp_get_minimum_free_heap_size());
+    forwardedSerial_ptr->printf("  Free Heap: %lu\r\n", static_cast<unsigned long>(esp_get_free_heap_size()));
+    forwardedSerial_ptr->printf("  Min Free Heap: %lu\r\n", static_cast<unsigned long>(esp_get_minimum_free_heap_size()));
     forwardedSerial_ptr->printf("  Largest Free Block: %u\r\n", heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
 }

@@ -1,10 +1,9 @@
 #include "EffectsManager.h"
-#include "Renderer.h" 
-#include "SerialForwarder.h" 
+#include "Renderer.h"
 #include <U8g2lib.h> 
-#include <algorithm> // For std::min, std::max, std::swap, std::clamp
-#include <vector>    
+#include <algorithm> // For std::min, std::max, std::clamp
 #include <cmath>     // For std::roundf
+#include <cstring>
 #include "../DebugUtils.h"
 #include "FastDraw.h"
 
@@ -20,20 +19,17 @@ EffectsManager::EffectsManager(Renderer& renderer) :
     _fadeMode(FadeMode::NONE),
     _fadeStartTime(0),
     _fadeDurationMs(2000),
-    _fadeOutTargetCoverage(0.0f),
     _processedChunkIndex(0)
 {
     _fadeMaskWidthChunks = (_renderer.getWidth() + FADE_PIXEL_CHUNK_SIZE - 1) / FADE_PIXEL_CHUNK_SIZE;
     _fadeMaskHeightChunks = (_renderer.getHeight() + FADE_PIXEL_CHUNK_SIZE - 1) / FADE_PIXEL_CHUNK_SIZE;
     
-    if (_fadeMaskWidthChunks > 0 && _fadeMaskHeightChunks > 0) {
-        _fadeOverlayMask.resize(_fadeMaskWidthChunks * _fadeMaskHeightChunks, false); 
-        _shuffledChunkIndices.resize(_fadeMaskWidthChunks * _fadeMaskHeightChunks); // Resize shuffled indices too
-    } else {
-        // Handle edge case where dimensions are too small for any chunks
+    int totalChunks = _fadeMaskWidthChunks * _fadeMaskHeightChunks;
+    if (totalChunks <= 0 || totalChunks > MAX_FADE_CHUNKS) {
         _fadeMaskWidthChunks = 0;
         _fadeMaskHeightChunks = 0;
     }
+    memset(_fadeOverlayMask, 0, sizeof(_fadeOverlayMask));
     debugPrintf(DebugFeature::EFFECTS_MANAGER, "EffectsManager: Fade mask initialized to %d x %d chunks.\r\n", _fadeMaskWidthChunks, _fadeMaskHeightChunks);
 }
 
@@ -44,7 +40,7 @@ void EffectsManager::triggerScreenShake(ShakePower power, unsigned long duration
     _baseShakeMagnitude = static_cast<float>(power) * SHAKE_BASE_MULTIPLIER;
     _currentShakeMagnitude = _baseShakeMagnitude;
     debugPrintf(DebugFeature::EFFECTS_MANAGER, "EffectsManager: Screen Shake Triggered (Power: %u, BaseMag: %.2f, Dur: %lu ms)\r\n", 
-                static_cast<uint8_t>(power), _baseShakeMagnitude, durationMs);
+                static_cast<uint8_t>(power), static_cast<double>(_baseShakeMagnitude), durationMs);
 }
 
 void EffectsManager::triggerScreenShake(int magnitude, unsigned long durationMs) {
@@ -74,15 +70,9 @@ bool EffectsManager::isShaking() const {
 
 void EffectsManager::resetFade() {
     _fadeMode = FadeMode::NONE;
-    if (!_fadeOverlayMask.empty()) { 
-        _fadeOverlayMask.assign(_fadeOverlayMask.size(), false); // Reset all to transparent
-    }
+    memset(_fadeOverlayMask, 0, sizeof(_fadeOverlayMask));
     _processedChunkIndex = 0; // Reset shuffle progress
     debugPrint(DebugFeature::EFFECTS_MANAGER, "EffectsManager: Fade reset.");
-}
-
-void EffectsManager::resetFadeOut() {
-    resetFade();
 }
 
 bool EffectsManager::triggerShootingStar() {
@@ -113,57 +103,30 @@ void EffectsManager::drawShootingStar() {
     u8g2->drawLine(startX, startY, endX, endY);
 }
 
-void EffectsManager::triggerFadeOutToBlack(unsigned long durationMs) {
-    _fadeMode = FadeMode::FADING_OUT;
-    _fadeDurationMs = durationMs > 0 ? durationMs : 1; 
+void EffectsManager::startFade(FadeMode mode, unsigned long durationMs, bool initialMaskState) {
+    _fadeMode = mode;
+    _fadeDurationMs = durationMs > 0 ? durationMs : 1;
     _fadeStartTime = millis();
-    _fadeOutTargetCoverage = 0.0f; 
-    
-    if (!_fadeOverlayMask.empty()) {
-        std::fill(_fadeOverlayMask.begin(), _fadeOverlayMask.end(), false); 
-    }
+    memset(_fadeOverlayMask, initialMaskState ? 0xFF : 0x00, sizeof(_fadeOverlayMask));
 
-    // --- Initialize and Shuffle Indices ---
-    int totalChunks = _fadeMaskWidthChunks * _fadeMaskHeightChunks;
-    if (totalChunks > 0) {
-        for(int i = 0; i < totalChunks; ++i) {
-            _shuffledChunkIndices[i] = i;
-        }
-        // Fisher-Yates Shuffle
-        for (int i = totalChunks - 1; i > 0; --i) {
-            int j = (uint32_t)(((uint64_t)esp_random() * (i + 1)) >> 32); 
-            std::swap(_shuffledChunkIndices[i], _shuffledChunkIndices[j]);
-        }
-    }
+    // Seed 0-byte full-period LCG permutation over [0, 2048): a % 4 == 1, c odd
+    uint32_t rnd = esp_random();
+    _permMultiplier = static_cast<uint16_t>(((rnd & 0x7Fu) << 2) + 137u);
+    _permIncrement = static_cast<uint16_t>(((rnd >> 7) & 0x7FEu) | 1u);
+    _permState = static_cast<uint16_t>((rnd >> 18) & 0x7FFu);
+    _permXor = static_cast<uint16_t>((rnd >> 20) & 0x7FFu);
     _processedChunkIndex = 0;
-    
+}
+
+void EffectsManager::triggerFadeOutToBlack(unsigned long durationMs) {
+    startFade(FadeMode::FADING_OUT, durationMs, false);
+    int totalChunks = _fadeMaskWidthChunks * _fadeMaskHeightChunks;
     debugPrintf(DebugFeature::EFFECTS_MANAGER, "EffectsManager: FadeOutToBlack Triggered (Dur: %lu ms, %d total chunks)\r\n", _fadeDurationMs, totalChunks);
 }
 
 void EffectsManager::triggerFadeInFromBlack(unsigned long durationMs) {
-    _fadeMode = FadeMode::FADING_IN;
-    _fadeDurationMs = durationMs > 0 ? durationMs : 1;
-    _fadeStartTime = millis();
-    _fadeOutTargetCoverage = 0.0f;
-    
-    if (!_fadeOverlayMask.empty()) {
-        std::fill(_fadeOverlayMask.begin(), _fadeOverlayMask.end(), true); // Start fully black
-    }
-
-    // --- Initialize and Shuffle Indices ---
+    startFade(FadeMode::FADING_IN, durationMs, true);
     int totalChunks = _fadeMaskWidthChunks * _fadeMaskHeightChunks;
-    if (totalChunks > 0) {
-        for(int i = 0; i < totalChunks; ++i) {
-            _shuffledChunkIndices[i] = i;
-        }
-        // Fisher-Yates Shuffle
-        for (int i = totalChunks - 1; i > 0; --i) {
-            int j = (uint32_t)(((uint64_t)esp_random() * (i + 1)) >> 32); 
-            std::swap(_shuffledChunkIndices[i], _shuffledChunkIndices[j]);
-        }
-    }
-    _processedChunkIndex = 0;
-    
     debugPrintf(DebugFeature::EFFECTS_MANAGER, "EffectsManager: FadeInFromBlack Triggered (Dur: %lu ms, %d total chunks)\r\n", _fadeDurationMs, totalChunks);
 }
 
@@ -175,17 +138,18 @@ bool EffectsManager::isFadeOutComplete() const {
     return _fadeMode == FadeMode::FADE_OUT_COMPLETE;
 }
 
-bool EffectsManager::isFadeInComplete() const {
-    return _fadeMode == FadeMode::FADE_IN_COMPLETE;
-}
-
 void EffectsManager::drawFadeOverlay() {
-    if (_fadeMode == FadeMode::NONE || _fadeMode == FadeMode::FADE_IN_COMPLETE || _fadeOverlayMask.empty()) { 
+    if (_fadeMode == FadeMode::NONE || _fadeMode == FadeMode::FADE_IN_COMPLETE || _fadeMaskWidthChunks == 0) { 
         return;
     }
 
     U8G2* u8g2 = static_cast<U8G2*>(_renderer.getNativeDisplay());
     if (!u8g2) return;
+
+    if (_fadeMode == FadeMode::FADE_OUT_COMPLETE) {
+        memset(u8g2->getBufferPtr(), 0, SCREEN_BUFFER_SIZE);
+        return;
+    }
 
     // Initialize the FastDraw buffer pointer before rendering
     FastDraw::init(u8g2);
@@ -195,42 +159,47 @@ void EffectsManager::drawFadeOverlay() {
 
     // Iterate through the chunk grid
     for (int y_chunk = 0; y_chunk < _fadeMaskHeightChunks; ++y_chunk) {
-        for (int x_chunk = 0; x_chunk < _fadeMaskWidthChunks; ++x_chunk) {
-            if (_fadeOverlayMask[y_chunk * _fadeMaskWidthChunks + x_chunk]) { 
-                // Logical starting pixel for this chunk
+        int logY = y_chunk * FADE_PIXEL_CHUNK_SIZE;
+        int rowOffset = y_chunk * _fadeMaskWidthChunks;
+        for (int x_chunk = 0; x_chunk < _fadeMaskWidthChunks; ) {
+            const int bitIdx = rowOffset + x_chunk;
+            if ((bitIdx & 7) == 0 && x_chunk + 8 <= _fadeMaskWidthChunks && _fadeOverlayMask[bitIdx >> 3] == 0) {
+                x_chunk += 8;
+                continue;
+            }
+            if (getChunkMask(bitIdx)) {
                 int logX = x_chunk * FADE_PIXEL_CHUNK_SIZE;
-                int logY = y_chunk * FADE_PIXEL_CHUNK_SIZE;
-
+                if constexpr (FADE_PIXEL_CHUNK_SIZE == 2) {
+                    if (logX + 1 < screenW && logY + 1 < screenH) {
+                        FastDraw::clearAligned2x2(logX, logY);
+                        ++x_chunk;
+                        continue;
+                    }
+                }
                 for (int dy = 0; dy < FADE_PIXEL_CHUNK_SIZE; dy++) {
                     int py = logY + dy;
                     if (py >= screenH) continue;
-
                     for (int dx = 0; dx < FADE_PIXEL_CHUNK_SIZE; dx++) {
                         int px = logX + dx;
                         if (px >= screenW) continue;
-
-                        FastDraw::drawPixel(px, py, DrawMode::Clear); // Clear bit (Black)
+                        FastDraw::drawPixel(px, py, DrawMode::Clear);
                     }
                 }
             }
+            ++x_chunk;
         }
     }
 }
 
 void EffectsManager::update(unsigned long currentTime) {
     if (_isShaking) {
-        if (currentTime >= _shakeEndTime) {
+        unsigned long totalShakeDuration = _shakeEndTime - _shakeStartTime;
+        if (currentTime >= _shakeEndTime || totalShakeDuration == 0) {
             _isShaking = false;
             _currentShakeMagnitude = 0.0f;
         } else {
-            unsigned long totalShakeDuration = _shakeEndTime - _shakeStartTime;
-            if (totalShakeDuration == 0) {
-                _isShaking = false;
-                _currentShakeMagnitude = 0.0f;
-            } else {
-                float progress = static_cast<float>(currentTime - _shakeStartTime) / static_cast<float>(totalShakeDuration);
-                _currentShakeMagnitude = _baseShakeMagnitude * (1.0f - progress);
-            }
+            float progress = static_cast<float>(currentTime - _shakeStartTime) / static_cast<float>(totalShakeDuration);
+            _currentShakeMagnitude = _baseShakeMagnitude * (1.0f - progress);
         }
     }
 
@@ -250,7 +219,6 @@ void EffectsManager::update(unsigned long currentTime) {
             progress = 1.0f;
         }
         progress = std::clamp(progress, 0.0f, 1.0f);
-        _fadeOutTargetCoverage = progress; 
 
         int totalChunks = _fadeMaskWidthChunks * _fadeMaskHeightChunks;
         if (totalChunks == 0) { 
@@ -258,27 +226,22 @@ void EffectsManager::update(unsigned long currentTime) {
             return;
         }
 
-        int targetProcessedChunks = static_cast<int>(progress * static_cast<float>(totalChunks));
-        int chunksToProcessThisUpdate = targetProcessedChunks - _processedChunkIndex;
+        int targetProcessedChunks = (progress >= 1.0f)
+            ? totalChunks
+            : static_cast<int>(progress * static_cast<float>(totalChunks));
+        bool targetState = (_fadeMode == FadeMode::FADING_OUT);
 
-        if (chunksToProcessThisUpdate > 0 && _processedChunkIndex < totalChunks) {
-            for (int k = 0; k < chunksToProcessThisUpdate; ++k) {
-                if (_processedChunkIndex >= totalChunks) break;
-                
-                // If fading out, set to true (black). If fading in, set to false (transparent).
-                bool targetState = (_fadeMode == FadeMode::FADING_OUT);
-                _fadeOverlayMask[_shuffledChunkIndices[_processedChunkIndex]] = targetState;
-                _processedChunkIndex++;
-            }
+        while (_processedChunkIndex < targetProcessedChunks && _processedChunkIndex < totalChunks) {
+            int idx;
+            do {
+                _permState = static_cast<uint16_t>((_permState * _permMultiplier + _permIncrement) & 0x7FFu);
+                idx = static_cast<int>(_permState ^ _permXor);
+            } while (idx >= totalChunks);
+            setChunkMask(idx, targetState);
+            _processedChunkIndex++;
         }
         
         if (progress >= 1.0f) {
-            // Ensure all remaining chunks are processed if progress is 100%
-            while(_processedChunkIndex < totalChunks) {
-                 bool targetState = (_fadeMode == FadeMode::FADING_OUT);
-                 _fadeOverlayMask[_shuffledChunkIndices[_processedChunkIndex]] = targetState;
-                 _processedChunkIndex++;
-            }
             _fadeMode = (_fadeMode == FadeMode::FADING_OUT) ? FadeMode::FADE_OUT_COMPLETE : FadeMode::FADE_IN_COMPLETE;
             debugPrintf(DebugFeature::EFFECTS_MANAGER, "EffectsManager: Fade %s Reached Full Completion.\r\n", 
                         (_fadeMode == FadeMode::FADE_OUT_COMPLETE) ? "Out" : "In");

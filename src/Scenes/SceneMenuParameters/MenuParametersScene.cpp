@@ -18,22 +18,6 @@
 #include "../../System/GameContext.h"
 #include "../../GlobalMappings.h"
 
-void MenuParametersScene::menuResetTamaCallbackWrapper() {
-    if (_activeGemScene) static_cast<MenuParametersScene*>(_activeGemScene)->onResetTamaClick();
-}
-void MenuParametersScene::menuResetSettingsCallbackWrapper() {
-    if (_activeGemScene) static_cast<MenuParametersScene*>(_activeGemScene)->onResetSettingsClick();
-}
-void MenuParametersScene::menuResetAllCallbackWrapper() {
-    if (_activeGemScene) static_cast<MenuParametersScene*>(_activeGemScene)->onResetAllClick();
-}
-void MenuParametersScene::menuLanguageSelectCallbackWrapper() {
-    if (_activeGemScene) static_cast<MenuParametersScene*>(_activeGemScene)->onLanguageSelectSave();
-}
-void MenuParametersScene::menuWifiToggleCallbackWrapper() {
-    if (_activeGemScene) static_cast<MenuParametersScene*>(_activeGemScene)->onWifiToggleClick();
-}
-
 void MenuParametersScene::onWifiToggleClick() {
     if (_gameContext && _gameContext->wifiManager) {
         bool currentlyEnabled = _gameContext->wifiManager->isWiFiEnabledByUser();
@@ -90,7 +74,7 @@ void MenuParametersScene::onLanguageSelectSave()
     }
     if (_activeGemScene && menu)
     {
-        _activeGemScene->onSceneEnter();
+        onMenuEnter();
     }
 }
 
@@ -105,17 +89,17 @@ MenuParametersScene::MenuParametersScene()
       menuPageReset(""),
       menuPageLanguage(""),
       menuItemWifiLink("", menuPageWifi),
-      menuItemResetLink("", menuPageReset),
-      menuItemLanguageLink("", menuPageLanguage),
       menuItemSsid("", ssidBuffer),
       menuItemPassword("Password", passwordBuffer),
       menuItemWifiStatus("", wifiStatusBuffer),
-      menuItemWifiToggle("", menuWifiToggleCallbackWrapper),
-      menuItemResetTama("", menuResetTamaCallbackWrapper),
-      menuItemResetSettings("", menuResetSettingsCallbackWrapper),
-      menuItemResetAll("", menuResetAllCallbackWrapper),
+      menuItemWifiToggle("", invokeMember<MenuParametersScene, &MenuParametersScene::onWifiToggleClick>),
+      menuItemResetLink("", menuPageReset),
+      menuItemResetTama("", invokeMember<MenuParametersScene, &MenuParametersScene::onResetTamaClick>),
+      menuItemResetSettings("", invokeMember<MenuParametersScene, &MenuParametersScene::onResetSettingsClick>),
+      menuItemResetAll("", invokeMember<MenuParametersScene, &MenuParametersScene::onResetAllClick>),
+      menuItemLanguageLink("", menuPageLanguage),
       languageSelect(languageOptionsCount, languageOptions, GEM_LOOP),
-      menuItemLanguageSelect("", reinterpret_cast<byte &>(languageVariable), languageSelect, menuLanguageSelectCallbackWrapper)
+      menuItemLanguageSelect("", reinterpret_cast<byte &>(languageVariable), languageSelect, invokeMember<MenuParametersScene, &MenuParametersScene::onLanguageSelectSave>)
 {
     strncpy(ssidBuffer, "N/A", sizeof(ssidBuffer) - 1);
     ssidBuffer[sizeof(ssidBuffer) - 1] = '\0';
@@ -155,22 +139,11 @@ void MenuParametersScene::onMenuSetup()
     menuPageLanguage.setParentMenuPage(_mainMenuPage);
 }
 
-void MenuParametersScene::registerSceneInputs()
+void MenuParametersScene::onRootCancel()
 {
-    registerInput(EDGE_Button::LEFT, EDGE_Event::CLICK, [this]() { if(menu) menu->registerKeyPress(GEM_KEY_UP); });
-    registerInput(EDGE_Button::RIGHT, EDGE_Event::CLICK, [this]() { if(menu) menu->registerKeyPress(GEM_KEY_DOWN); });
-    registerInput(EDGE_Button::OK, EDGE_Event::CLICK,[this]() { if(menu) menu->registerKeyPress(GEM_KEY_OK); });
-    registerInput(EDGE_Button::OK, EDGE_Event::LONG_PRESS, [this]() { 
-        if (menu) {
-            if (menu->isEditMode() || menu->getCurrentMenuPage() != &_mainMenuPage) {
-                menu->registerKeyPress(GEM_KEY_CANCEL);
-            } else {
-                if (_gameContext && _gameContext->sceneManager) {
-                    _gameContext->sceneManager->requestSetCurrentScene("MAIN");
-                }
-            }
-        }
-    }, DLG_KEY_CANCEL);
+    if (_gameContext && _gameContext->sceneManager) {
+        _gameContext->sceneManager->requestSetCurrentScene("MAIN");
+    }
 }
 
 void MenuParametersScene::onMenuEnter()
@@ -205,9 +178,9 @@ void MenuParametersScene::updateWiFiStatus()
     {
         bool enabledByUser = _gameContext->wifiManager->isWiFiEnabledByUser();
         if (enabledByUser) {
-            snprintf(wifiToggleBuffer, sizeof(wifiToggleBuffer), "Status: Enabled");
+            snprintf(wifiToggleBuffer, sizeof(wifiToggleBuffer), "%s", loc(StringKey::WIFI_STATUS_ENABLED));
         } else {
-            snprintf(wifiToggleBuffer, sizeof(wifiToggleBuffer), "Status: Disabled");
+            snprintf(wifiToggleBuffer, sizeof(wifiToggleBuffer), "%s", loc(StringKey::WIFI_STATUS_DISABLED));
         }
         menuItemWifiToggle.setTitle(wifiToggleBuffer);
 
@@ -215,19 +188,20 @@ void MenuParametersScene::updateWiFiStatus()
         ssidBuffer[sizeof(ssidBuffer) - 1] = '\0';
         wl_status_t status = WiFi.status();
         if (!enabledByUser) {
-            strncpy(wifiStatusBuffer, "Disabled", sizeof(wifiStatusBuffer) - 1);
+            strncpy(wifiStatusBuffer, loc(StringKey::WIFI_STATUS_DISABLED), sizeof(wifiStatusBuffer) - 1);
         } else if (status == WL_CONNECTED) {
-            snprintf(wifiStatusBuffer, sizeof(wifiStatusBuffer), "Conn: %s", WiFi.localIP().toString().c_str());
+            IPAddress ip = WiFi.localIP();
+            snprintf(wifiStatusBuffer, sizeof(wifiStatusBuffer), "Conn: %u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
         } else if (status == WL_DISCONNECTED || status == WL_IDLE_STATUS) {
-            strncpy(wifiStatusBuffer, "Disconnected", sizeof(wifiStatusBuffer) - 1);
+            strncpy(wifiStatusBuffer, loc(StringKey::WIFI_STATUS_DISCONNECTED), sizeof(wifiStatusBuffer) - 1);
         } else if (status == WL_CONNECT_FAILED) {
-            strncpy(wifiStatusBuffer, "Connect Fail", sizeof(wifiStatusBuffer) - 1);
+            strncpy(wifiStatusBuffer, loc(StringKey::WIFI_STATUS_CONNECT_FAIL), sizeof(wifiStatusBuffer) - 1);
         } else if (status == WL_CONNECTION_LOST) {
-            strncpy(wifiStatusBuffer, "Conn Lost", sizeof(wifiStatusBuffer) - 1);
+            strncpy(wifiStatusBuffer, loc(StringKey::WIFI_STATUS_CONN_LOST), sizeof(wifiStatusBuffer) - 1);
         } else if (status == WL_NO_SSID_AVAIL) {
-            strncpy(wifiStatusBuffer, "No SSID Avail", sizeof(wifiStatusBuffer) - 1);
+            strncpy(wifiStatusBuffer, loc(StringKey::WIFI_STATUS_NO_SSID), sizeof(wifiStatusBuffer) - 1);
         } else {
-            strncpy(wifiStatusBuffer, "Connecting...", sizeof(wifiStatusBuffer) - 1);
+            strncpy(wifiStatusBuffer, loc(StringKey::WIFI_STATUS_CONNECTING), sizeof(wifiStatusBuffer) - 1);
         }
         wifiStatusBuffer[sizeof(wifiStatusBuffer) - 1] = '\0';
     }

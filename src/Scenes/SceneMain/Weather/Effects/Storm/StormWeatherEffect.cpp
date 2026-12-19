@@ -1,5 +1,4 @@
 #include "StormWeatherEffect.h"
-#include "StormWeatherGraphics.h"
 #include <U8g2lib.h>
 #include <algorithm>
 #include <cmath>
@@ -8,16 +7,15 @@
 #include "SerialForwarder.h"
 #include "Renderer.h"
 #include "Helper/AssetDrawer.h"
+#include "Helper/DrawColorGuard.h"
 #include "Helper/GeneratedAssets.h"
 #include "System/SystemCleanup.h" 
 
 
 StormWeatherEffect::StormWeatherEffect(GameContext &context)
-    : WeatherEffectBase(context),
-      _strikes{LightningStrike(*context.renderer), LightningStrike(*context.renderer), LightningStrike(*context.renderer)}
+    : WeatherEffectBase(context)
 {
-    if (_context.serialForwarder)
-        _context.serialForwarder->println("StormWeatherEffect created (Lightning-only)");
+    debugPrint(DebugFeature::WEATHER, "StormWeatherEffect created (Lightning-only)");
 }
 
 void StormWeatherEffect::init(unsigned long currentTime)
@@ -32,13 +30,12 @@ void StormWeatherEffect::init(unsigned long currentTime)
     _last10sBoundary = currentTime;
     _lastMinuteBoundary = currentTime;
     _lastMinuteBoundaryFullscreen = currentTime;
-    if (_context.serialForwarder)
-        _context.serialForwarder->println("StormWeatherEffect (Lightning-only) init");
+    debugPrint(DebugFeature::WEATHER, "StormWeatherEffect (Lightning-only) init");
 }
 
 void StormWeatherEffect::update(unsigned long currentTime)
 {
-    updateLightningStrikes();
+    updateLightningStrikes(currentTime);
 
     // Check rate limiting timers
     if (currentTime - _last10sBoundary >= 10000)
@@ -134,8 +131,7 @@ void StormWeatherEffect::triggerLightning(unsigned long currentTime)
             newStrike.screenFlash = true;
             _fullscreenStrikeCountLastMinute++;
             createdFullscreenThisBurst = true;
-            if (_context.serialForwarder)
-                _context.serialForwarder->println("Storm: Triggering Fullscreen Strike");
+            debugPrint(DebugFeature::WEATHER, "Storm: Triggering Fullscreen Strike");
         }
         else
         {
@@ -155,23 +151,32 @@ void StormWeatherEffect::triggerLightning(unsigned long currentTime)
             newStrike.screenFlash = (_context.rng.next(100) < 15);
         }
         
-        newStrike.animator.start(asset, newStrike.x, newStrike.y, 1);
-        newStrike.isActive = true;
+        newStrike.asset = asset;
+        newStrike.currentFrame = 0;
+        newStrike.lastFrameTime = currentTime;
+        newStrike.isActive = (asset && asset->frameCount > 0 && asset->frameDurationMs > 0);
 
         _strikeCountLast10s++;
         _strikeCountLastMinute++;
         _lastStrikeTriggerTime = currentTime;
-        if (_context.serialForwarder)
-            _context.serialForwarder->printf("Storm: ⚡ Lightning Strike %d/%d! (Type %d, Flash: %s, Slot: %d)\n", k + 1, strikesToCreate, (int)newStrike.type, newStrike.screenFlash ? "Yes" : "No", slot);
+        debugPrintf(DebugFeature::WEATHER, "Storm: ⚡ Lightning Strike %d/%d! (Type %d, Flash: %s, Slot: %d)\r\n", k + 1, strikesToCreate, static_cast<int>(newStrike.type), newStrike.screenFlash ? "Yes" : "No", slot);
     }
 }
 
-void StormWeatherEffect::updateLightningStrikes()
+void StormWeatherEffect::updateLightningStrikes(unsigned long currentTime)
 {
     for (int i = 0; i < MAX_SIMULTANEOUS_STRIKES; ++i) {
-        if (_strikes[i].isActive) {
-            if (!_strikes[i].animator.update()) {
-                _strikes[i].isActive = false;
+        LightningStrike& strike = _strikes[i];
+        if (!strike.isActive) continue;
+        if (!strike.asset || strike.asset->frameDurationMs == 0 || strike.asset->frameCount <= 0) {
+            strike.isActive = false;
+            continue;
+        }
+        if (currentTime - strike.lastFrameTime >= strike.asset->frameDurationMs) {
+            strike.lastFrameTime = currentTime;
+            strike.currentFrame++;
+            if (strike.currentFrame >= strike.asset->frameCount) {
+                strike.isActive = false;
             }
         }
     }
@@ -179,10 +184,11 @@ void StormWeatherEffect::updateLightningStrikes()
 
 bool StormWeatherEffect::drawLightningStrikes()
 {
+    if (!_context.renderer) return false;
     bool drawn = false;
     for (int i = 0; i < MAX_SIMULTANEOUS_STRIKES; ++i) {
-        if (_strikes[i].isActive) {
-            _strikes[i].animator.draw();
+        if (_strikes[i].isActive && _strikes[i].asset) {
+            AssetDrawer::draw(*_context.renderer, _strikes[i].x, _strikes[i].y, *_strikes[i].asset, _strikes[i].currentFrame);
             drawn = true;
         }
     }
@@ -206,8 +212,7 @@ void StormWeatherEffect::drawForeground()
 {
     if (!_context.renderer || !_context.display) return;
     U8G2* u8g2 = _context.display;
-    Renderer& renderer = *_context.renderer;
-    uint8_t originalColor = u8g2->getDrawColor();
+    DrawColorGuard colorGuard(u8g2);
     
     if (isFlashing())
     {
@@ -234,8 +239,6 @@ void StormWeatherEffect::drawForeground()
     }
 
     drawLightningStrikes();
-
-    u8g2->setDrawColor(originalColor);
 }
 
 

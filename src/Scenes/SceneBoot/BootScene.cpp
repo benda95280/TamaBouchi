@@ -10,12 +10,7 @@
 #include "../../DebugUtils.h"
 #include "../../System/GameContext.h" 
 #include "SceneManager.h" 
-#include "../Prequel/PrequelManager.h" // <<< NEW INCLUDE
-
-
-extern String nextSceneName; 
-extern bool replaceSceneStack;
-extern bool sceneChangeRequested;
+#include "../Prequel/PrequelManager.h"
 
 const unsigned char BootScene::pawBitmap[] = {
 	0x10, 0x01, 0xb8, 0x03, 0xb8, 0x03, 0xb8, 0x03, 0x12, 0x09, 0x07, 0x1c, 0xe7, 0x1c, 0xf3, 0x19,
@@ -28,9 +23,8 @@ BootScene::BootScene() :
     pawsDrawn(0),
     _isWakingUp(false), 
     _sleepDurationMinutes(0),
-    _transitionRequested(false) 
+    _transitionRequested(false)
 {
-    _autoCreateDialog = false;
 }
 
 BootScene::~BootScene() {
@@ -63,7 +57,7 @@ void BootScene::onSceneInit() {
     memset(pawPositions, 0, sizeof(pawPositions));
 
     // Add entropy by mixing the pseudo-RNG with system timers and floating analog noise
-    uint32_t seed = esp_random() ^ micros() ^ analogRead(34);
+    uint32_t seed = esp_random() ^ micros() ^ analogRead(PHYSICAL_UP_BUTTON_PIN);
     randomSeed(seed);
     if (_gameContext) {
         _gameContext->rng.seed(seed);
@@ -86,7 +80,7 @@ void BootScene::onSceneEnter() {
     pawsDrawn = 0;
     _transitionRequested = false; 
     if (getEffectsManager()) {
-        getEffectsManager()->resetFadeOut(); 
+        getEffectsManager()->resetFade();
     } else {
         debugPrint(DebugFeature::SCENES, "ERROR: BootScene::onEnter - EffectsManager is NULL!");
     }
@@ -133,11 +127,10 @@ void BootScene::onSceneUpdate(unsigned long deltaTime) {
              int screenWidth = _gameContext->renderer->getWidth(); 
              int screenHeight = _gameContext->renderer->getHeight(); 
             int x = 0, y = 0;
-            bool positionFound = false;
             for(int tries = 0; tries < PAW_OVERLAP_CHECK_TRIES; ++tries) {
                 x = random(0, screenWidth - PAW_WIDTH);
                 y = random(0, screenHeight - PAW_HEIGHT - 16); 
-                if (!checkOverlap(x, y)) { positionFound = true; break; }
+                if (!checkOverlap(x, y)) { break; }
             }
             pawPositions[pawsDrawn].x = x;
             pawPositions[pawsDrawn].y = y;

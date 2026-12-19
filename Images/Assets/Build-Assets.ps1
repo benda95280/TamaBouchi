@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Build-Assets.ps1 - Universal Asset Generator
     Parses Assets.csv, compresses images, picks smallest format, outputs GeneratedAssets.h/.cpp
@@ -179,6 +179,79 @@ function ConvertTo-Rle2Bpp {
     return ,@($allRuns.ToArray())
 }
 
+function ConvertTo-RleVCol8 {
+    param([System.Drawing.Bitmap]$png, $frameCount, $frameW, $frameH)
+
+    # Format: per frame, per 8px-tall logical band (ceil(frameH/8)),
+    # sequence of 3-byte runs { count (1..128), mask, px } summing to frameW.
+    # Bit order matches SSD1306 R2 vertical mapping: bit 7 = top row (k=0), bit 0 = bottom row (k=7).
+    $bytes = [System.Collections.Generic.List[byte]]::new()
+    $framesPerRow = [Math]::Max(1, [Math]::Floor($png.Width / $frameW))
+    $numPages = [int][Math]::Ceiling($frameH / 8.0)
+
+    for ($f = 0; $f -lt $frameCount; $f++) {
+        $frameCol = $f % $framesPerRow
+        $frameRow = [Math]::Floor($f / $framesPerRow)
+
+        $pixels = New-Object int[] ($frameW * $frameH)
+        for ($py = 0; $py -lt $frameH; $py++) {
+            for ($px = 0; $px -lt $frameW; $px++) {
+                $rawX = $frameCol * $frameW + $px
+                $rawY = $frameRow * $frameH + $py
+                $srcX = [Math]::Max(0, [Math]::Min($rawX, $png.Width - 1))
+                $srcY = [Math]::Max(0, [Math]::Min($rawY, $png.Height - 1))
+
+                $pixel = $png.GetPixel($srcX, $srcY)
+                $val = 2 # Transparent
+                if ($pixel.A -gt 128) {
+                    $brightness = (0.299 * $pixel.R + 0.587 * $pixel.G + 0.114 * $pixel.B)
+                    $val = if ($brightness -lt 128) { 0 } else { 1 }
+                }
+                $pixels[$py * $frameW + $px] = $val
+            }
+        }
+
+        for ($pg = 0; $pg -lt $numPages; $pg++) {
+            $colMask = New-Object byte[] $frameW
+            $colPx   = New-Object byte[] $frameW
+            for ($x = 0; $x -lt $frameW; $x++) {
+                $m = 0
+                $p = 0
+                for ($k = 0; $k -lt 8; $k++) {
+                    $y = ($pg * 8) + $k
+                    if ($y -lt $frameH) {
+                        $v = $pixels[$y * $frameW + $x]
+                        if ($v -le 1) {
+                            $bit = 1 -shl (7 - $k)
+                            $m = $m -bor $bit
+                            if ($v -eq 1) { $p = $p -bor $bit }
+                        }
+                    }
+                }
+                $colMask[$x] = [byte]$m
+                $colPx[$x]   = [byte]($p -band $m)
+            }
+
+            $c = 0
+            while ($c -lt $frameW) {
+                $m0 = $colMask[$c]
+                $p0 = $colPx[$c]
+                $cnt = 1
+                while (($c + $cnt) -lt $frameW -and $cnt -lt 128 -and
+                       $colMask[$c + $cnt] -eq $m0 -and $colPx[$c + $cnt] -eq $p0) {
+                    $cnt++
+                }
+                $bytes.Add([byte]$cnt)
+                $bytes.Add([byte]$m0)
+                $bytes.Add([byte]$p0)
+                $c += $cnt
+            }
+        }
+    }
+
+    return ,@($bytes.ToArray())
+}
+
 # --- 4. Process each asset and pick best format ---
 $results = @()
 
@@ -215,23 +288,35 @@ foreach ($entry in $validatedEntries) {
 
     $data2Bpp = ConvertTo-2Bpp -png $png -frameCount $frames -frameW $w -frameH $h
     $dataRle = ConvertTo-Rle2Bpp -png $png -frameCount $frames -frameW $w -frameH $h
+    $dataVCol = ConvertTo-RleVCol8 -png $png -frameCount $frames -frameW $w -frameH $h
 
     $size2Bpp = $data2Bpp.Count
     $sizeRle = $dataRle.Count
+    $sizeVCol = $dataVCol.Count
 
-    $useRle = $sizeRle -lt $size2Bpp
-    $chosenData = if ($useRle) { $dataRle } else { $data2Bpp }
-    $chosenSize = if ($useRle) { $sizeRle } else { $size2Bpp }
-    $chosenBpp = if ($useRle) { 3 } else { 2 }
+    # Pick strictly smallest format; on tie prefer existing RLE_2BPP/2BPP for compatibility
+    $chosenData = $data2Bpp
+    $chosenSize = $size2Bpp
+    $chosenBpp = 2
+    $formatName = "2BPP"
 
-    $formatName = if ($useRle) { "RLE_2BPP" } else { "2BPP" }
-    $savings = if ($useRle) {
-        [Math]::Round((1 - $sizeRle / $size2Bpp) * 100, 1)
-    } else {
-        [Math]::Round((1 - $size2Bpp / $sizeRle) * 100, 1)
+    if ($sizeRle -lt $chosenSize) {
+        $chosenData = $dataRle
+        $chosenSize = $sizeRle
+        $chosenBpp = 3
+        $formatName = "RLE_2BPP"
+    }
+    if ($sizeVCol -lt $chosenSize) {
+        $chosenData = $dataVCol
+        $chosenSize = $sizeVCol
+        $chosenBpp = 4
+        $formatName = "RLE_VCOL8"
     }
 
-    Write-Host "  [$formatName] $id ($w x $h, $frames frame(s)) - $chosenSize bytes (saved $savings% vs other)" -ForegroundColor Gray
+    $maxSize = [Math]::Max($size2Bpp, [Math]::Max($sizeRle, $sizeVCol))
+    $savings = [Math]::Round((1 - $chosenSize / $maxSize) * 100, 1)
+
+    Write-Host "  [$formatName] $id ($w x $h, $frames frame(s)) - $chosenSize B (2bpp=$size2Bpp, rle=$sizeRle, vcol8=$sizeVCol, -$savings%)" -ForegroundColor Gray
 
     $png.Dispose()
 
@@ -298,7 +383,11 @@ const GraphicAssetData $assetId(nullptr, $($r.Width), $($r.Height));
     $sourceContent += "$byteArray`n`n"
 
     # Generate GraphicAssetData constructor
-    $bppConst = if ($r.Bpp -eq 3) { "RLE_2BPP" } else { "TWO_BPP" }
+    $bppConst = switch ($r.Bpp) {
+        4 { "RLE_VCOL8" }
+        3 { "RLE_2BPP" }
+        default { "TWO_BPP" }
+    }
 
     if ($r.Frames -le 1) {
         $sourceContent += "const GraphicAssetData $($r.Id)($varName, $($r.Width), $($r.Height), $bppConst);`n`n"

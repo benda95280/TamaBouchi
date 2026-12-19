@@ -25,59 +25,19 @@ uint32_t BenchPage3_MathRange::fastRange32(uint32_t x, uint32_t n) {
 }
 
 void BenchPage3_MathRange::run(const BenchmarkTestData& data) {
-    // 1. FP_MUL Q16.16 (BASELINE)
-    {
-        volatile int32_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += fpMul_Q16(static_cast<int32_t>(data.testInputs[i & (BenchmarkTestData::TEST_SAMPLES - 1)]), 0x00018000);
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[0] = { "Q16 FP_MUL", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, 1.0f };
-    }
-
-    // 2. Hardware Float Mul
-    {
-        volatile float sink = 0.0f;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += floatMul_Native(data.testInputs[i & (BenchmarkTestData::TEST_SAMPLES - 1)], 1.5f);
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[1] = { "Hardware Mul", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 3. Hardware FMA
-    {
-        volatile float sink = 0.0f;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink = floatFMA_Hardware(data.testInputs[i & (BenchmarkTestData::TEST_SAMPLES - 1)], 1.5f, sink);
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[2] = { "Hardware FMA", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 4. Lemire FastRange 32-bit
-    {
-        volatile uint32_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += fastRange32(static_cast<uint32_t>(data.testInputs[i & (BenchmarkTestData::TEST_SAMPLES - 1)]), 100);
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[3] = { "FastRange32", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
+    constexpr float kDiv = static_cast<float>(BenchmarkTestData::BENCH_ITERATIONS);
+    _results[0] = runBenchmark<int32_t>("Q16 FP_MUL", BenchmarkTestData::BENCH_ITERATIONS, kDiv, 0.0f, [&](int i) {
+        return fpMul_Q16(static_cast<int32_t>(data.testInputs[i & (BenchmarkTestData::TEST_SAMPLES - 1)]), 0x00018000);
+    });
+    _results[1] = runBenchmark<float>("Hardware Mul", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        return floatMul_Native(data.testInputs[i & (BenchmarkTestData::TEST_SAMPLES - 1)], 1.5f);
+    });
+    float fmaAcc = 0.0f;
+    _results[2] = runBenchmark<float>("Hardware FMA", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        fmaAcc = floatFMA_Hardware(data.testInputs[i & (BenchmarkTestData::TEST_SAMPLES - 1)], 1.5f, fmaAcc);
+        return fmaAcc;
+    });
+    _results[3] = runBenchmark<uint32_t>("FastRange32", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        return fastRange32(static_cast<uint32_t>(data.testInputs[i & (BenchmarkTestData::TEST_SAMPLES - 1)]), 100);
+    });
 }

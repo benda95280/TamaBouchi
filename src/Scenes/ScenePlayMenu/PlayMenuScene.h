@@ -14,16 +14,16 @@ protected:
 
 private:
     GEMItem menuItemFlappyTuck;
+#ifdef DEBUG_ENABLED
     GEMItem menuItemEffectsTest;
+#endif
     GEMItem menuItemBack;
 
     void onFlappyTuckSelect();
+#ifdef DEBUG_ENABLED
     void onEffectsTestSelect();
+#endif
     void onBackSelect();
-
-    static void onFlappyTuckSelectWrapper();
-    static void onEffectsTestSelectWrapper();
-    static void onBackSelectWrapper();
 };
 
 #endif // PLAY_MENU_SCENE_H

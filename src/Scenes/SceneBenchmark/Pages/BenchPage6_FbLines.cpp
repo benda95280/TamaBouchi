@@ -88,66 +88,24 @@ void BenchPage6_FbLines::vline_StrideDirect(uint8_t* buf, int x, int y, int h) {
     }
 }
 
-void BenchPage6_FbLines::run(const BenchmarkTestData& data) {
+void BenchPage6_FbLines::run(const BenchmarkTestData& /*data*/) {
     uint8_t dummyFramebuffer[1024];
+    constexpr int kIters = BenchmarkTestData::BENCH_ITERATIONS / 10;
+    constexpr float kDiv = static_cast<float>(kIters);
 
-    // 1. HLine Byte Iterative (BASELINE)
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS / 10; ++i) {
-            hline_ByteIterative(dummyFramebuffer, 10, i & 63, 100);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[0] = { "HLine (Byte)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (BenchmarkTestData::BENCH_ITERATIONS / 10), 1.0f };
-    }
-
-    // 2. HLine Word32 Bulk
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS / 10; ++i) {
-            hline_Word32Bulk(dummyFramebuffer, 10, i & 63, 100);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[1] = { "HLine (Word32)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (BenchmarkTestData::BENCH_ITERATIONS / 10), _results[0].avgCycles / (static_cast<float>(diff) / (BenchmarkTestData::BENCH_ITERATIONS / 10)) };
-    }
-
-    // 3. HLine Word64 Bulk
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS / 10; ++i) {
-            hline_Word64Bulk(dummyFramebuffer, 10, i & 63, 100);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[2] = { "HLine (Word64)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (BenchmarkTestData::BENCH_ITERATIONS / 10), _results[0].avgCycles / (static_cast<float>(diff) / (BenchmarkTestData::BENCH_ITERATIONS / 10)) };
-    }
-
-    // 4. VLine Page-by-Page (BASELINE)
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS / 10; ++i) {
-            vline_PageByPage(dummyFramebuffer, i & 127, 5, 45);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[3] = { "VLine (Page)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (BenchmarkTestData::BENCH_ITERATIONS / 10), 1.0f };
-    }
-
-    // 5. VLine Stride Direct
-    {
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS / 10; ++i) {
-            vline_StrideDirect(dummyFramebuffer, i & 127, 5, 45);
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[4] = { "VLine (Stride)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (BenchmarkTestData::BENCH_ITERATIONS / 10), _results[3].avgCycles / (static_cast<float>(diff) / (BenchmarkTestData::BENCH_ITERATIONS / 10)) };
-    }
+    _results[0] = runBenchmarkVoid("HLine (Byte)", kIters, kDiv, 0.0f, [&](int i) {
+        hline_ByteIterative(dummyFramebuffer, 10, i & 63, 100);
+    });
+    _results[1] = runBenchmarkVoid("HLine (Word32)", kIters, kDiv, _results[0].avgCycles, [&](int i) {
+        hline_Word32Bulk(dummyFramebuffer, 10, i & 63, 100);
+    });
+    _results[2] = runBenchmarkVoid("HLine (Word64)", kIters, kDiv, _results[0].avgCycles, [&](int i) {
+        hline_Word64Bulk(dummyFramebuffer, 10, i & 63, 100);
+    });
+    _results[3] = runBenchmarkVoid("VLine (Page)", kIters, kDiv, 0.0f, [&](int i) {
+        vline_PageByPage(dummyFramebuffer, i & 127, 5, 45);
+    });
+    _results[4] = runBenchmarkVoid("VLine (Stride)", kIters, kDiv, _results[3].avgCycles, [&](int i) {
+        vline_StrideDirect(dummyFramebuffer, i & 127, 5, 45);
+    });
 }

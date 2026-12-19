@@ -4,31 +4,33 @@
 #include <cmath>
 #include "FlappyTuckGraphics.h"
 #include "../../../Helper/AssetDrawer.h"
+#include "../../../Helper/DrawColorGuard.h"
 #include "../../../Helper/Geometry.h"
+#include "../../../GlobalMappings.h"
 
 // Constructor - Initialize inherited 'x' and pipe-specific members
 Pipe::Pipe()
     : gapY(0),
       width(0),
       gapHeight(0),
-      _initialGapHeight(0),
       scored(false),
-      screenHeight(64),
+      screenHeight(SCREEN_HEIGHT),
       _accumulatedVerticalMove(0.0f),
-      _accumulatedGapChange(0.0f)
+      _accumulatedGapChange(0.0f),
+      _initialGapHeight(0)
 {
     this->x = 0;
 }
 
-Pipe::Pipe(int initialX, int screenHeight, int initialGapY, int initialWidth, int initialGapHeight)
+Pipe::Pipe(int initialX, int screenH, int initialGapY, int initialWidth, int initialGapHeight)
     : gapY(initialGapY),
       width(initialWidth),
       gapHeight(initialGapHeight),
-      _initialGapHeight(initialGapHeight), 
       scored(false),
-      screenHeight(screenHeight),
+      screenHeight(screenH),
       _accumulatedVerticalMove(0.0f), // Initialize accumulator
-      _accumulatedGapChange(0.0f)    // Initialize accumulator
+      _accumulatedGapChange(0.0f),   // Initialize accumulator
+      _initialGapHeight(initialGapHeight)
 {
     this->x = initialX;
 }
@@ -105,31 +107,27 @@ void Pipe::draw(Renderer& renderer) {
     renderer.drawFilledRectangle(x, gapY + gapHeight, width, screenHeight - (gapY + gapHeight));
 
     if (_isFragile) {
-        uint8_t originalColor = u8g2->getDrawColor();
-        u8g2->setDrawColor(2); 
+        DrawColorGuard colorGuard(u8g2, 2);
         if (gapY > 2) renderer.drawRectangle(x + 1, 1, width - 2, gapY - 2); 
         if (screenHeight - (gapY + gapHeight) > 2) renderer.drawRectangle(x + 1, gapY + gapHeight + 1, width - 2, screenHeight - (gapY + gapHeight) - 2); 
-        u8g2->setDrawColor(originalColor);
     }
 
     const GraphicAssetData* hazardAsset = FlappyTuckGraphics::getPipeHazardAsset();
     if (hazardAsset && hazardAsset->isValid()) {
-        uint8_t originalColor = u8g2->getDrawColor();
-        u8g2->setDrawColor(1);
+        DrawColorGuard colorGuard(u8g2, 1);
         if (_hasTopHazard) {
             AssetDrawer::draw(renderer, x + (width - hazardAsset->width)/2, gapY - hazardAsset->height, *hazardAsset);
         }
         if (_hasBottomHazard) {
             AssetDrawer::draw(renderer, x + (width - hazardAsset->width)/2, gapY + gapHeight, *hazardAsset);
         }
-        u8g2->setDrawColor(originalColor);
     }
 }
 
 // Reset pipe properties
-void Pipe::reset(int startX, int screenHeight, int newGapY, int newWidth, int newGapHeight) {
+void Pipe::reset(int startX, int screenH, int newGapY, int newWidth, int newGapHeight) {
     x = startX;
-    this->screenHeight = screenHeight;
+    this->screenHeight = screenH;
     gapY = newGapY;
     width = newWidth; 
     gapHeight = newGapHeight;
@@ -154,6 +152,9 @@ bool Pipe::isOffScreen() const {
 
 bool Pipe::collidesWith(const Geometry::Rect& birdRect) const {
     if (_isBroken) return false;
+    if (birdRect.x + birdRect.w <= static_cast<float>(x) || birdRect.x >= static_cast<float>(x + width)) {
+        return false;
+    }
 
     // Top pipe
     if (birdRect.intersects({(float)x, 0.0f, (float)width, (float)gapY})) return true;
@@ -225,22 +226,5 @@ void Pipe::setHazards(bool top, bool bottom, int hazardH) {
 
 // --- NEW: Spawn method for object pooling ---
 void Pipe::spawn(int newX, int newScreenHeight, int newGapY, int newWidth, int newGapHeight) {
-    // Reset all state first
-    x = newX;
-    screenHeight = newScreenHeight;
-    gapY = newGapY;
-    width = newWidth;
-    gapHeight = newGapHeight;
-    _initialGapHeight = newGapHeight;
-    scored = false;
-    _isBroken = false;
-    _isMovingVertically = false;
-    _verticalSpeed = 0.0f;
-    _accumulatedVerticalMove = 0.0f;
-    _isGapChanging = false;
-    _gapChangeSpeed = 0.0f;
-    _accumulatedGapChange = 0.0f;
-    _isFragile = false;
-    _hasTopHazard = false;
-    _hasBottomHazard = false;
+    reset(newX, newScreenHeight, newGapY, newWidth, newGapHeight);
 }

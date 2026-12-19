@@ -8,12 +8,6 @@
 #include "../../DebugUtils.h"
 #include "../../System/GameContext.h" 
 
-void _0LanguageSelectScene::onLanguageConfirmWrapper() {
-    if (_activeGemScene) {
-        static_cast<_0LanguageSelectScene*>(_activeGemScene)->onLanguageConfirm();
-    }
-}
-
 SelectOptionByte prequelLanguageOptions[] = {
     {"English", (byte)Language::ENGLISH},
     {"Francais", (byte)Language::FRENCH}
@@ -24,7 +18,7 @@ _0LanguageSelectScene::_0LanguageSelectScene()
     : GEMSceneBase(), 
       languageSelect(prequelLanguageOptionsCount, prequelLanguageOptions, GEM_LOOP),
       menuItemLanguageSelect("", reinterpret_cast<byte&>(languageVariable), languageSelect),
-      menuItemConfirm("", onLanguageConfirmWrapper) 
+      menuItemConfirm("", invokeMember<_0LanguageSelectScene, &_0LanguageSelectScene::onLanguageConfirm>) 
 {
     languageVariable = Language::ENGLISH; 
     debugPrint(DebugFeature::SCENES, "_0LanguageSelectScene constructor");

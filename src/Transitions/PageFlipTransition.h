@@ -13,6 +13,7 @@ private:
     uint8_t _snapshotBuffer[SCREEN_BUFFER_SIZE];
     float _progress = 0.0f;
     float _speed;
+    bool _outgoingCaptured = false;
 
 public:
     PageFlipTransition(float speed = 1.5f) : _speed(speed) {}
@@ -21,6 +22,7 @@ public:
 
     void begin(Scene* outgoing, Scene* incoming) override {
         _progress = 0.0f;
+        _outgoingCaptured = false;
     }
 
     bool update(unsigned long dt) override {
@@ -42,8 +44,11 @@ public:
         const uint8_t* srcBuffer = nullptr;
 
         if (_progress < 0.5f) {
-            if (outgoing) outgoing->draw(renderer);
-            memcpy(_snapshotBuffer, liveBuffer, SCREEN_BUFFER_SIZE);
+            if (!_outgoingCaptured) {
+                if (outgoing) outgoing->draw(renderer);
+                memcpy(_snapshotBuffer, liveBuffer, SCREEN_BUFFER_SIZE);
+                _outgoingCaptured = true;
+            }
 
             srcBuffer = _snapshotBuffer;
             angle = _progress * 2.0f * HALF_PI_F;

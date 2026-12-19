@@ -23,6 +23,21 @@
 #include "Pages/BenchPage14_PageFlipBlit.h"
 #include "Pages/BenchPage15_StringHash.h"
 
+// Pages 16 to 21 (Section 3 Performance Proposals)
+#include "Pages/BenchPage16_FpuMacros.h"
+#include "Pages/BenchPage17_PixelBlit.h"
+#include "Pages/BenchPage18_WeatherRender.h"
+#include "Pages/BenchPage19_NoisePrecomp.h"
+#include "Pages/BenchPage20_LoopsAndLookup.h"
+#include "Pages/BenchPage21_GeometryAndGauges.h"
+#include "Pages/BenchPage22_SerialBurst.h"
+#include "Pages/BenchPage23_RenderHotLoops.h"
+#include "Pages/BenchPage24_GaugeAndSunLoops.h"
+#include "Pages/BenchPage25_GaugeAndRleAlts.h"
+#include "Pages/BenchPage26_ScanlineAndDither.h"
+#include "Pages/BenchPage27_LotA_Render.h"
+#include "Pages/BenchPage28_LotA_MasksMath.h"
+
 class BenchmarkScene : public BaseGameScene {
 public:
     BenchmarkScene();
@@ -36,7 +51,7 @@ public:
     void registerSceneInputs() override;
 
 private:
-    static constexpr int TOTAL_PAGES = 16;
+    static constexpr int TOTAL_PAGES = 29;
     int _currentPage = 0;
 
     BenchmarkTestData _testData;
@@ -57,6 +72,19 @@ private:
     BenchPage13_FastItoa     _page13;
     BenchPage14_PageFlipBlit _page14;
     BenchPage15_StringHash   _page15;
+    BenchPage16_FpuMacros    _page16;
+    BenchPage17_PixelBlit    _page17;
+    BenchPage18_WeatherRender _page18;
+    BenchPage19_NoisePrecomp  _page19;
+    BenchPage20_LoopsAndLookup _page20;
+    BenchPage21_GeometryAndGauges _page21;
+    BenchPage22_SerialBurst   _page22;
+    BenchPage23_RenderHotLoops _page23;
+    BenchPage24_GaugeAndSunLoops _page24;
+    BenchPage25_GaugeAndRleAlts _page25;
+    BenchPage26_ScanlineAndDither _page26;
+    BenchPage27_LotA_Render       _page27;
+    BenchPage28_LotA_MasksMath    _page28;
 
     std::array<IBenchmarkPage*, TOTAL_PAGES> _pages;
 

@@ -10,30 +10,15 @@
 
 void SystemCleanup::performEmergencyCleanup(GameContext& context) {
     debugPrint(DebugFeature::SYSTEM, "!!! EMERGENCY CLEANUP: Heap critically low!");
-    
-    // 1. Clear screen streaming cache
-    if (context.serialForwarder) {
-        context.serialForwarder->println("[EmergencyCleanup] Clearing caches...");
-    }
-    
-    // 2. Force garbage collection (if applicable)
-    // ESP32 Arduino doesn't have explicit GC, but we can defragment by reallocating
-    
-    // 3. Clear any buffered data
+
     if (context.weatherManager) {
-        // Weather effects can be regenerated, clear particle cache
         context.weatherManager->clearEffects();
     }
-    
-    // 4. Reduce logging
-    if (context.serialForwarder) {
-        context.serialForwarder->println("[EmergencyCleanup] Disabling verbose debug");
-    }
-    
-    // 5. Let system stabilize
-    vTaskDelay(pdMS_TO_TICKS(100));
-    
-    debugPrint(DebugFeature::SYSTEM, "Emergency cleanup completed");
+
+    // Preserve only critical SYSTEM and WIFI_MANAGER debug flags
+    debugFlags &= CRITICAL_DEBUG_FLAGS;
+
+    debugPrint(DebugFeature::SYSTEM, "Emergency cleanup completed (caches cleared, verbose debug masked)");
 }
 
 SystemCleanup::HeapStatus SystemCleanup::checkHeapStatus() {
@@ -49,36 +34,4 @@ SystemCleanup::HeapStatus SystemCleanup::checkHeapStatus() {
     } else {
         return HeapStatus::HEALTHY;
     }
-}
-
-void SystemCleanup::gracefulShutdown(GameContext& context) {
-    debugPrint(DebugFeature::SYSTEM, "Starting graceful shutdown...");
-    
-    // 1. Save all pending data
-    if (context.gameStats) {
-        context.gameStats->save();
-    }
-    
-    // 2. Disable WiFi
-    if (context.wifiManager) {
-        context.wifiManager->enableWiFi(false);
-    }
-    
-    // 3. Display shutdown handled by hardware restart
-    /* 
-    if (context.display) {
-        if (context.displayMutex) {
-            xSemaphoreTake(context.displayMutex, portMAX_DELAY);
-        }
-        context.display->setPowerSave(1);
-        if (context.displayMutex) {
-            xSemaphoreGive(context.displayMutex);
-        }
-    }
-    */
-    
-    // 4. Flush serial buffers
-    Serial.flush();
-    
-    debugPrint(DebugFeature::SYSTEM, "Graceful shutdown completed");
 }

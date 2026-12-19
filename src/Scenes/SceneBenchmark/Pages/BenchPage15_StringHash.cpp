@@ -68,84 +68,21 @@ int BenchPage15_StringHash::lookup_CompileFnv1a(std::string_view name) {
     return lookup_Fnv1a(name);
 }
 
-void BenchPage15_StringHash::run(const BenchmarkTestData& data) {
-    // 1. Linear strcmp (BASELINE)
-    {
-        volatile int sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += lookup_Strcmp(SCENE_NAMES[i & 15]);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[0] = { "Linear strcmp", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, 1.0f };
-    }
-
-    // 2. Linear std::string_view
-    {
-        volatile int sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += lookup_StringView(SCENE_NAMES[i & 15]);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[1] = { "string_view ==", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 3. FNV-1a Hash + Switch
-    {
-        volatile int sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += lookup_Fnv1a(SCENE_NAMES[i & 15]);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[2] = { "FNV-1a Switch", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 4. Murmur3 Hash
-    {
-        volatile int sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += lookup_Murmur3(SCENE_NAMES[i & 15]);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[3] = { "Murmur3-32b", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 5. Compile-time FNV-1a
-    {
-        volatile int sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            sink += lookup_CompileFnv1a(SCENE_NAMES[i & 15]);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[4] = { "Const FNV-1a", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
+void BenchPage15_StringHash::run(const BenchmarkTestData& /*data*/) {
+    constexpr float kDiv = static_cast<float>(BenchmarkTestData::BENCH_ITERATIONS);
+    _results[0] = runBenchmark<int>("Linear strcmp", BenchmarkTestData::BENCH_ITERATIONS, kDiv, 0.0f, [&](int i) {
+        return lookup_Strcmp(SCENE_NAMES[i & 15]);
+    });
+    _results[1] = runBenchmark<int>("string_view ==", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        return lookup_StringView(SCENE_NAMES[i & 15]);
+    });
+    _results[2] = runBenchmark<int>("FNV-1a Switch", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        return lookup_Fnv1a(SCENE_NAMES[i & 15]);
+    });
+    _results[3] = runBenchmark<int>("Murmur3-32b", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        return lookup_Murmur3(SCENE_NAMES[i & 15]);
+    });
+    _results[4] = runBenchmark<int>("Const FNV-1a", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        return lookup_CompileFnv1a(SCENE_NAMES[i & 15]);
+    });
 }

@@ -2,8 +2,6 @@
 #define MENU_PARAMETERS_SCENE_H
 
 #include "../GEMSceneBase.h"
-#include <vector>
-#include <memory>
 #include "GEM_u8g2.h"
 #include "Localization.h"
 
@@ -12,11 +10,10 @@ public:
     MenuParametersScene();
     ~MenuParametersScene() override;
 
-    void registerSceneInputs() override;
-
 protected:
     void onMenuSetup() override;
     void onMenuEnter() override;
+    void onRootCancel() override;
 
 private:
     // Action Callbacks
@@ -25,13 +22,6 @@ private:
     void onResetAllClick();
     void onLanguageSelectSave();
     void onWifiToggleClick();
-
-    // Static Callback Wrappers
-    static void menuResetTamaCallbackWrapper();
-    static void menuResetSettingsCallbackWrapper();
-    static void menuResetAllCallbackWrapper();
-    static void menuLanguageSelectCallbackWrapper();
-    static void menuWifiToggleCallbackWrapper();
 
     // Status Update Helpers
     void updateWiFiStatus();

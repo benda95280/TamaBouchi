@@ -52,10 +52,54 @@ void FastDraw::drawVLine(int x, int y, int h, DrawMode mode) {
 }
 
 void FastDraw::drawBox2x2(int x, int y, DrawMode mode) {
+    if (!_buffer || x <= -2 || x >= _width || y <= -2 || y >= _height) return;
+
+    if (x >= 0 && x + 1 < _width && y >= 0 && y + 1 < _height) {
+        const int physX0 = (_width - 1) - x;
+        const int physY0 = (_height - 1) - y;
+        const int page0 = physY0 >> 3;
+        const int bit0 = physY0 & 7;
+        uint8_t* dst = &_buffer[page0 * _width + physX0];
+
+        if (bit0 > 0) {
+            const uint8_t mask = static_cast<uint8_t>(3u << (bit0 - 1));
+            if (mode == DrawMode::Solid) {
+                dst[0] |= mask;
+                dst[-1] |= mask;
+            } else if (mode == DrawMode::Clear) {
+                const uint8_t inv = static_cast<uint8_t>(~mask);
+                dst[0] &= inv;
+                dst[-1] &= inv;
+            } else {
+                dst[0] ^= mask;
+                dst[-1] ^= mask;
+            }
+        } else {
+            uint8_t* dstTop = dst - _width;
+            if (mode == DrawMode::Solid) {
+                dst[0] |= 0x01u;
+                dst[-1] |= 0x01u;
+                dstTop[0] |= 0x80u;
+                dstTop[-1] |= 0x80u;
+            } else if (mode == DrawMode::Clear) {
+                dst[0] &= 0xFEu;
+                dst[-1] &= 0xFEu;
+                dstTop[0] &= 0x7Fu;
+                dstTop[-1] &= 0x7Fu;
+            } else {
+                dst[0] ^= 0x01u;
+                dst[-1] ^= 0x01u;
+                dstTop[0] ^= 0x80u;
+                dstTop[-1] ^= 0x80u;
+            }
+        }
+        return;
+    }
+
     drawPixel(x, y, mode);
-    drawPixel(x+1, y, mode);
-    drawPixel(x, y+1, mode);
-    drawPixel(x+1, y+1, mode);
+    drawPixel(x + 1, y, mode);
+    drawPixel(x, y + 1, mode);
+    drawPixel(x + 1, y + 1, mode);
 }
 
 void FastDraw::applyPageFlip3D(std::span<uint8_t> liveBuffer, std::span<const uint8_t> srcBuffer, int w_disp, int h_disp, float angle) {
@@ -93,7 +137,7 @@ void FastDraw::applyPageFlip3D(std::span<uint8_t> liveBuffer, std::span<const ui
             widths_map[yp] = last_w;
         } else {
             last_src = srcY_map[yp];
-            widths_map[yp] = last_w;
+            last_w = widths_map[yp];
         }
     }
 
@@ -119,29 +163,67 @@ void FastDraw::applyPageFlip3D(std::span<uint8_t> liveBuffer, std::span<const ui
         }
 
         // Destination physical coordinates (R2 mapping)
-        int dPhysY = 63 - yp;
-        int dBase = (dPhysY >> 3) * SCREEN_WIDTH;
-        uint8_t dMask = (1 << (dPhysY & 7));
+        const int dPhysY = (SCREEN_HEIGHT - 1) - yp;
+        uint8_t* dstRow = livePtr + ((dPhysY >> 3) * SCREEN_WIDTH);
+        const uint8_t dMask = static_cast<uint8_t>(1u << (dPhysY & 7));
+
+        if (yp == 0 || yp == maxY) {
+            uint8_t* dp = dstRow + (SCREEN_WIDTH - 1 - start_xp);
+            for (int xp = start_xp; xp < end_xp; ++xp) {
+                *dp-- |= dMask;
+            }
+            continue;
+        }
+
+        int innerStart = start_xp;
+        int innerEnd = end_xp;
+        if (x_off >= start_xp && x_off < end_xp) {
+            dstRow[SCREEN_WIDTH - 1 - x_off] |= dMask;
+            innerStart = x_off + 1;
+            sx_fp += step_fp;
+        }
+        const int rightX = x_off + w - 1;
+        if (rightX >= innerStart && rightX < end_xp) {
+            dstRow[SCREEN_WIDTH - 1 - rightX] |= dMask;
+            innerEnd = rightX;
+        }
 
         // Source physical coordinates
-        int sPhysY = 63 - sy;
-        int sBase = (sPhysY >> 3) * SCREEN_WIDTH;
-        uint8_t sMask = (1 << (sPhysY & 7));
+        const int sPhysY = (SCREEN_HEIGHT - 1) - sy;
+        const uint8_t sMask = static_cast<uint8_t>(1u << (sPhysY & 7));
+        const uint8_t* srcRow = srcPtr + ((sPhysY >> 3) * SCREEN_WIDTH) + (SCREEN_WIDTH - 1);
+        uint8_t* dp = dstRow + (SCREEN_WIDTH - 1 - innerStart);
 
-        for (int xp = start_xp; xp < end_xp; xp++) {
+        for (int xp = innerStart; xp < innerEnd; ++xp) {
             int sx = sx_fp >> 16;
             if (sx >= SCREEN_WIDTH) sx = SCREEN_WIDTH - 1;
 
-            int sPhysX = 127 - sx;
-            int dPhysX = 127 - xp;
-
-            bool isBorder = (yp == 0 || yp == maxY || xp == x_off || xp == x_off + w - 1);
-            bool srcPixelOn = (srcPtr[sBase + sPhysX] & sMask) != 0;
-
-            if (isBorder || srcPixelOn) {
-                livePtr[dBase + dPhysX] |= dMask;
+            if (srcRow[-sx] & sMask) {
+                *dp |= dMask;
             }
+            --dp;
             sx_fp += step_fp;
         }
     }
-}   
+}
+
+void FastDraw::fillRowSpanW32(uint8_t* p, int w, uint8_t mask, DrawMode mode) {
+    using u32_alias = uint32_t __attribute__((__may_alias__));
+
+    auto applySpan = [&](uint8_t m8, auto op) {
+        while (w > 0 && (reinterpret_cast<uintptr_t>(p) & 3u)) { op(*p++, m8); --w; }
+        const uint32_t m32 = static_cast<uint32_t>(m8) * 0x01010101u;
+        auto* p32 = reinterpret_cast<u32_alias*>(p);
+        while (w >= 4) { op(*p32++, m32); w -= 4; }
+        p = reinterpret_cast<uint8_t*>(p32);
+        while (w-- > 0) op(*p++, m8);
+    };
+
+    if (mode == DrawMode::Solid) {
+        applySpan(mask, [](auto& dst, auto m) { dst |= m; });
+    } else if (mode == DrawMode::Clear) {
+        applySpan(static_cast<uint8_t>(~mask), [](auto& dst, auto m) { dst &= m; });
+    } else {
+        applySpan(mask, [](auto& dst, auto m) { dst ^= m; });
+    }
+}

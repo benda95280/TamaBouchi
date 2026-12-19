@@ -1,18 +1,17 @@
 #include "DialogBox.h"
 #include <U8g2lib.h>
 #include <algorithm>
-#include "SerialForwarder.h"
 #include "../DebugUtils.h"
 #include <cstring>
 #include "../GlobalMappings.h"
-
-extern SerialForwarder *forwardedSerial_ptr;
+#include "../Helper/DrawColorGuard.h"
 
 // Constants for scroll arrow rendering
 const int ARROW_HEIGHT = DIALOG_ARROW_HEIGHT;
 const int ARROW_BASE_WIDTH_DIVISOR = DIALOG_ARROW_BASE_WIDTH_DIVISOR;
 const int ARROW_VERTICAL_MARGIN = DIALOG_ARROW_VERTICAL_MARGIN;
 const int ARROW_TOTAL_SPACE_PER_END = ARROW_HEIGHT + ARROW_VERTICAL_MARGIN;
+static constexpr unsigned long DEFAULT_AUTO_SCROLL_INTERVAL_MS = 1500UL;
 
 DialogBox::DialogBox(Renderer &renderer) : _renderer(renderer)
 {
@@ -72,53 +71,38 @@ void DialogBox::updateScrollability()
     }
 }
 
-void DialogBox::parseAndAppend(const char* text)
+void DialogBox::parseAndAppend(std::string_view text)
 {
-    if (!text)
+    if (text.empty())
         return;
 
-    const char *start = text;
-    const char *p = text;
-    while (*p != '\0')
+    size_t start = 0;
+    size_t i = 0;
+    while (i < text.size() && _numActiveLines < MAX_DIALOG_LINES)
     {
-        if (*p == '\n' || *p == '\r')
+        if (text[i] == '\n' || text[i] == '\r')
         {
-            size_t len = p - start;
-            if (len > 0)
-            {
-                // [OPTIMIZATION] Shrink to MAX_LINE_LENGTH to reduce stack risk
-                char temp[MAX_LINE_LENGTH];
-                size_t copyLen = (len < sizeof(temp) - 1) ? len : sizeof(temp) - 1;
-                memcpy(temp, start, copyLen);
-                temp[copyLen] = '\0';
-                processAndAddLine(temp);
-            }
-            else
-            {
-                processAndAddLine("");
-            }
-            if (*p == '\r' && *(p + 1) == '\n')
-                p++; // Handle CRLF
-            start = p + 1;
+            processAndAddLine(text.substr(start, i - start));
+            if (text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n')
+                i++; // Handle CRLF
+            start = i + 1;
         }
-        p++;
-        if (_numActiveLines >= _lineCapacity)
-            break;
+        i++;
     }
 
-    if (*start != '\0' && _numActiveLines < _lineCapacity)
+    if (start < text.size() && _numActiveLines < MAX_DIALOG_LINES)
     {
-        processAndAddLine(start);
+        processAndAddLine(text.substr(start));
     }
 }
 
-void DialogBox::_setInitialContent(const char *text)
+void DialogBox::_setInitialContent(std::string_view text)
 {
     _numActiveLines = 0;
 
-    if (!text || text[0] == '\0')
+    if (text.empty())
     {
-        if (_numActiveLines < _lineCapacity)
+        if (_numActiveLines < MAX_DIALOG_LINES)
         {
             _lineBuffers[_numActiveLines][0] = '\0';
             _numActiveLines++;
@@ -133,7 +117,7 @@ void DialogBox::_setInitialContent(const char *text)
     updateScrollability();
 }
 
-void DialogBox::show(const char *initialMessage)
+void DialogBox::show(std::string_view initialMessage)
 {
     if (_active)
     {
@@ -149,7 +133,7 @@ void DialogBox::show(const char *initialMessage)
     calculateLayout();
 }
 
-void DialogBox::showTemporary(const char *message, unsigned long durationMs)
+void DialogBox::showTemporary(std::string_view message, unsigned long durationMs)
 {
     if (_active)
     {
@@ -193,34 +177,35 @@ void DialogBox::showTemporary(const char *message, unsigned long durationMs)
         }
         else
         {
-            _dynamicScrollIntervalMs = 1500;
+            _dynamicScrollIntervalMs = DEFAULT_AUTO_SCROLL_INTERVAL_MS;
         }
     }
     else
     {
         _isAutoScrolling = false;
-        _dynamicScrollIntervalMs = 1500;
+        _dynamicScrollIntervalMs = DEFAULT_AUTO_SCROLL_INTERVAL_MS;
     }
 }
 
-int DialogBox::getFormattedStrWidth(const char* str)
+int DialogBox::getFormattedStrWidth(std::string_view str)
 {
     U8G2 *u8g2 = static_cast<U8G2*>(_renderer.getNativeDisplay());
-    if (!u8g2 || !str) return 0;
+    if (!u8g2 || str.empty()) return 0;
     
     char cleanBuf[MAX_LINE_LENGTH];
     int cleanLen = 0;
     
-    for (int i = 0; str[i] != '\0' && cleanLen < MAX_LINE_LENGTH - 1; ++i)
+    for (size_t i = 0; i < str.size() && cleanLen < MAX_LINE_LENGTH - 1; ++i)
     {
         if (str[i] == '<')
         {
-            if (strncmp(str + i, "<b>", 3) == 0 || strncmp(str + i, "<u>", 3) == 0)
+            std::string_view rem = str.substr(i);
+            if (rem.starts_with("<b>") || rem.starts_with("<u>"))
             {
                 i += 2;
                 continue;
             }
-            else if (strncmp(str + i, "</b>", 4) == 0 || strncmp(str + i, "</u>", 4) == 0)
+            else if (rem.starts_with("</b>") || rem.starts_with("</u>"))
             {
                 i += 3;
                 continue;
@@ -232,15 +217,14 @@ int DialogBox::getFormattedStrWidth(const char* str)
     return u8g2->getStrWidth(cleanBuf);
 }
 
-void DialogBox::processAndAddLine(const char* textLine)
+void DialogBox::processAndAddLine(std::string_view textLine)
 {
     U8G2 *u8g2 = static_cast<U8G2*>(_renderer.getNativeDisplay());
     if (!u8g2)
     {
-        if (_numActiveLines < _lineCapacity)
+        if (_numActiveLines < MAX_DIALOG_LINES)
         {
-            strncpy(_lineBuffers[_numActiveLines], textLine ? textLine : "", MAX_LINE_LENGTH - 1);
-            _lineBuffers[_numActiveLines][MAX_LINE_LENGTH - 1] = '\0';
+            GameMath::copyStringView(textLine, _lineBuffers[_numActiveLines], MAX_LINE_LENGTH);
             _numActiveLines++;
         }
         return;
@@ -250,18 +234,17 @@ void DialogBox::processAndAddLine(const char* textLine)
     int maxTextWidth = _boxW - (3 * _padding) - _scrollbarWidth - 2;
     if (maxTextWidth <= 0)
     {
-        if (_numActiveLines < _lineCapacity)
+        if (_numActiveLines < MAX_DIALOG_LINES)
         {
-            strncpy(_lineBuffers[_numActiveLines], textLine ? textLine : "", MAX_LINE_LENGTH - 1);
-            _lineBuffers[_numActiveLines][MAX_LINE_LENGTH - 1] = '\0';
+            GameMath::copyStringView(textLine, _lineBuffers[_numActiveLines], MAX_LINE_LENGTH);
             _numActiveLines++;
         }
         return;
     }
 
-    if (!textLine || textLine[0] == '\0')
+    if (textLine.empty())
     {
-        if (_numActiveLines < _lineCapacity)
+        if (_numActiveLines < MAX_DIALOG_LINES)
         {
             _lineBuffers[_numActiveLines][0] = '\0';
             _numActiveLines++;
@@ -271,23 +254,23 @@ void DialogBox::processAndAddLine(const char* textLine)
 
     // [FIX] Perform chunking across long un-split text sequences
     int lineStart = 0;
-    int len = (int)strlen(textLine);
+    int len = static_cast<int>(textLine.size());
 
     while (len - lineStart > 0)
     {
-        if (_numActiveLines >= _lineCapacity)
+        if (_numActiveLines >= MAX_DIALOG_LINES)
             break;
 
         char testBuf[MAX_LINE_LENGTH + 1];
         int maxPossibleLen = std::min((int)MAX_LINE_LENGTH - 1, len - lineStart);
         
-        memcpy(testBuf, textLine + lineStart, maxPossibleLen);
+        memcpy(testBuf, textLine.data() + lineStart, maxPossibleLen);
         testBuf[maxPossibleLen] = '\0';
 
-        if (getFormattedStrWidth(testBuf) <= maxTextWidth)
+        if (getFormattedStrWidth(std::string_view(testBuf, maxPossibleLen)) <= maxTextWidth)
         {
-            strncpy(_lineBuffers[_numActiveLines], testBuf, MAX_LINE_LENGTH - 1);
-            _lineBuffers[_numActiveLines][MAX_LINE_LENGTH - 1] = '\0';
+            memcpy(_lineBuffers[_numActiveLines], testBuf, maxPossibleLen);
+            _lineBuffers[_numActiveLines][maxPossibleLen] = '\0';
             _numActiveLines++;
             lineStart += maxPossibleLen;
         }
@@ -298,15 +281,12 @@ void DialogBox::processAndAddLine(const char* textLine)
             
             while (low <= high) {
                 int mid = (low + high) / 2;
-                char saved = testBuf[mid];
-                testBuf[mid] = '\0';
-                if (getFormattedStrWidth(testBuf) <= maxTextWidth) {
+                if (getFormattedStrWidth(std::string_view(testBuf, mid)) <= maxTextWidth) {
                     fitLen = mid;
                     low = mid + 1;
                 } else {
                     high = mid - 1;
                 }
-                testBuf[mid] = saved;
             }
 
             int bestEnd = fitLen;
@@ -321,7 +301,7 @@ void DialogBox::processAndAddLine(const char* textLine)
 
             if (bestEnd <= 0) { bestEnd = 1; copyEnd = 1; }
 
-            memcpy(_lineBuffers[_numActiveLines], textLine + lineStart, copyEnd);
+            memcpy(_lineBuffers[_numActiveLines], textLine.data() + lineStart, copyEnd);
             _lineBuffers[_numActiveLines][copyEnd] = '\0';
             _numActiveLines++;
 
@@ -331,9 +311,9 @@ void DialogBox::processAndAddLine(const char* textLine)
     }
 }
 
-DialogBox &DialogBox::addText(const char *text)
+DialogBox &DialogBox::addText(std::string_view text)
 {
-    if (!text)
+    if (text.empty())
         return *this;
     if (_isTemporary)
     {
@@ -460,34 +440,12 @@ void DialogBox::drawScrollArrows()
                            arrowCenterX + arrowHalfBase, upArrowBaseY,
                            arrowCenterX, upArrowTipY);
     }
-    else
-    {
-        u8g2->setDrawColor(1);
-        u8g2->drawTriangle(arrowCenterX - arrowHalfBase, upArrowBaseY,
-                           arrowCenterX + arrowHalfBase, upArrowBaseY,
-                           arrowCenterX, upArrowTipY);
-        u8g2->setDrawColor(0);
-        u8g2->drawTriangle(arrowCenterX - arrowHalfBase, upArrowBaseY,
-                           arrowCenterX + arrowHalfBase, upArrowBaseY,
-                           arrowCenterX, upArrowTipY);
-    }
 
     // Down Arrow
     int downArrowBaseY = _boxY + _boxH - _padding - ARROW_VERTICAL_MARGIN;
     int downArrowTipY = downArrowBaseY - ARROW_HEIGHT;
     if (_canScrollDown)
     {
-        u8g2->setDrawColor(0);
-        u8g2->drawTriangle(arrowCenterX - arrowHalfBase, downArrowTipY,
-                           arrowCenterX + arrowHalfBase, downArrowTipY,
-                           arrowCenterX, downArrowBaseY);
-    }
-    else
-    {
-        u8g2->setDrawColor(1);
-        u8g2->drawTriangle(arrowCenterX - arrowHalfBase, downArrowTipY,
-                           arrowCenterX + arrowHalfBase, downArrowTipY,
-                           arrowCenterX, downArrowBaseY);
         u8g2->setDrawColor(0);
         u8g2->drawTriangle(arrowCenterX - arrowHalfBase, downArrowTipY,
                            arrowCenterX + arrowHalfBase, downArrowTipY,
@@ -534,9 +492,25 @@ void DialogBox::drawFormattedLine(const char *lineStr, int yPos, int clipRightX)
 
     u8g2->setClipWindow(_textX, yPos, clipRightX, yPos + _lineHeight);
 
+    auto flushSegment = [&](bool bold, bool underline, bool advanceX) {
+        if (segmentLen <= 0) return;
+        segmentBuffer[segmentLen] = '\0';
+        u8g2->drawStr(currentX, yPos, segmentBuffer);
+        int segmentWidth = u8g2->getStrWidth(segmentBuffer);
+        if (bold)
+            u8g2->drawStr(currentX + 1, yPos, segmentBuffer);
+        if (underline)
+            u8g2->drawHLine(currentX, yPos + _lineHeight - 2, segmentWidth);
+        if (advanceX)
+            currentX += segmentWidth;
+        segmentLen = 0;
+    };
+
     for (unsigned int i = 0; lineStr[i] != '\0'; ++i)
     {
         bool tagFound = false;
+        bool wasBold = isBold;
+        bool wasUnderline = isUnderline;
         if (lineStr[i] == '<')
         {
             if (strncmp(lineStr + i, "<b>", 3) == 0)
@@ -567,18 +541,7 @@ void DialogBox::drawFormattedLine(const char *lineStr, int yPos, int clipRightX)
 
         if (tagFound)
         {
-            if (segmentLen > 0)
-            {
-                segmentBuffer[segmentLen] = '\0';
-                u8g2->drawStr(currentX, yPos, segmentBuffer);
-                int segmentWidth = u8g2->getStrWidth(segmentBuffer);
-                if (isBold && !tagFound)
-                    u8g2->drawStr(currentX + 1, yPos, segmentBuffer);
-                if (isUnderline && !tagFound)
-                    u8g2->drawHLine(currentX, yPos + _lineHeight - 2, segmentWidth);
-                currentX += segmentWidth;
-                segmentLen = 0;
-            }
+            flushSegment(wasBold, wasUnderline, true);
         }
         else
         {
@@ -589,16 +552,7 @@ void DialogBox::drawFormattedLine(const char *lineStr, int yPos, int clipRightX)
         }
     }
 
-    if (segmentLen > 0)
-    {
-        segmentBuffer[segmentLen] = '\0';
-        u8g2->drawStr(currentX, yPos, segmentBuffer);
-        int segmentWidth = u8g2->getStrWidth(segmentBuffer);
-        if (isBold)
-            u8g2->drawStr(currentX + 1, yPos, segmentBuffer);
-        if (isUnderline)
-            u8g2->drawHLine(currentX, yPos + _lineHeight - 2, segmentWidth);
-    }
+    flushSegment(isBold, isUnderline, false);
     u8g2->setMaxClipWindow();
 }
 
@@ -610,9 +564,7 @@ void DialogBox::draw()
     if (!u8g2)
         return;
 
-    uint8_t originalColor = u8g2->getDrawColor();
-
-    u8g2->setDrawColor(1);
+    DrawColorGuard colorGuard(u8g2, 1);
     u8g2->drawRBox(_boxX, _boxY, _boxW, _boxH, _cornerRadius);
     u8g2->setDrawColor(0);
     u8g2->drawRFrame(_boxX, _boxY, _boxW, _boxH, _cornerRadius);
@@ -643,8 +595,6 @@ void DialogBox::draw()
     {
         drawTemporaryDots();
     }
-
-    u8g2->setDrawColor(originalColor);
 }
 
 bool DialogBox::isActive() const { return _active; }
@@ -689,4 +639,3 @@ void DialogBox::scrollDown(int lines)
 }
 
 bool DialogBox::isAtBottom() const { return !_canScrollDown; }
-bool DialogBox::isAtTop() const { return !_canScrollUp; }

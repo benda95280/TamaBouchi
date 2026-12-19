@@ -65,71 +65,17 @@ size_t BenchPage13_FastItoa::format_to_chars(char* dst, uint32_t val) {
 void BenchPage13_FastItoa::run(const BenchmarkTestData& data) {
     char strBuf[32];
 
-    // 1. snprintf (BASELINE)
-    {
-        volatile size_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            uint32_t val = static_cast<uint32_t>(data.testInputs[i & 255]) * 47;
-            sink += format_snprintf(strBuf, val);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[0] = { "snprintf(%u)", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, 1.0f };
-    }
-
-    // 2. Std Division itoa
-    {
-        volatile size_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            uint32_t val = static_cast<uint32_t>(data.testInputs[i & 255]) * 47;
-            sink += format_itoa_std(strBuf, val);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[1] = { "Std itoa /10", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 3. 2-Digit LUT itoa
-    {
-        volatile size_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            uint32_t val = static_cast<uint32_t>(data.testInputs[i & 255]) * 47;
-            sink += format_itoa_LUT2(strBuf, val);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[2] = { "2-Digit LUT", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
-
-    // 4. std::to_chars
-    {
-        volatile size_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-
-        for (int i = 0; i < BenchmarkTestData::BENCH_ITERATIONS; ++i) {
-            uint32_t val = static_cast<uint32_t>(data.testInputs[i & 255]) * 47;
-            sink += format_to_chars(strBuf, val);
-            asm volatile("" : "+r"(sink));
-        }
-
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[3] = { "std::to_chars", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS, _results[0].avgCycles / (static_cast<float>(diff) / BenchmarkTestData::BENCH_ITERATIONS) };
-    }
+    constexpr float kDiv = static_cast<float>(BenchmarkTestData::BENCH_ITERATIONS);
+    _results[0] = runBenchmark<size_t>("snprintf(%u)", BenchmarkTestData::BENCH_ITERATIONS, kDiv, 0.0f, [&](int i) {
+        return format_snprintf(strBuf, static_cast<uint32_t>(data.testInputs[i & 255]) * 47);
+    });
+    _results[1] = runBenchmark<size_t>("Std itoa /10", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        return format_itoa_std(strBuf, static_cast<uint32_t>(data.testInputs[i & 255]) * 47);
+    });
+    _results[2] = runBenchmark<size_t>("2-Digit LUT", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        return format_itoa_LUT2(strBuf, static_cast<uint32_t>(data.testInputs[i & 255]) * 47);
+    });
+    _results[3] = runBenchmark<size_t>("std::to_chars", BenchmarkTestData::BENCH_ITERATIONS, kDiv, _results[0].avgCycles, [&](int i) {
+        return format_to_chars(strBuf, static_cast<uint32_t>(data.testInputs[i & 255]) * 47);
+    });
 }

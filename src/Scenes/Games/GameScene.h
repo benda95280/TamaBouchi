@@ -28,7 +28,6 @@ protected:
     virtual void onGamePausedByFatigue();
     virtual void onGameResumedFromFatiguePause();
     bool isGamePausedByFatigue() const { return _isPausedByFatigue; }
-    unsigned long getGameDurationMs() const;
 
 private:
     unsigned long _gameStartTimeMs;

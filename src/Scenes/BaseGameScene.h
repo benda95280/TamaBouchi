@@ -20,6 +20,7 @@ public:
     BaseGameScene();
     virtual ~BaseGameScene() override = default;
 
+    using Scene::init;
     void init(GameContext& context);
 
     void onEnter() override;
@@ -44,7 +45,6 @@ public:
 protected:
     GameContext* _gameContext = nullptr;
     std::unique_ptr<GEM_u8g2> menu;
-    bool _autoCreateDialog = true;
 
     virtual void onSceneInit() = 0;
     virtual void onSceneEnter() {}
@@ -66,7 +66,6 @@ protected:
         }
     }
 
-    void registerButtonListener(EDGE_Button btn, EDGE_Event evt, std::function<void()> callback, uint8_t dialogKey = DLG_KEY_OK);
     [[nodiscard]] bool isDialogConsumingInput() const;
 };
 

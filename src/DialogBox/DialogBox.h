@@ -1,7 +1,7 @@
 #ifndef DIALOG_BOX_H
 #define DIALOG_BOX_H
 #include <Arduino.h>
-#include <vector>
+#include <string_view>
 #include "../GlobalMappings.h"
 #include "Renderer.h" // Needs Renderer reference
 #include <U8g2lib.h>  // Needs U8g2 pointer
@@ -13,18 +13,27 @@ public:
 
     // Set the content and activate the dialog (permanent)
     // Clears previous content. Use addText for multi-line.
-    void show(const char *initialMessage = "");
+    void show(std::string_view initialMessage = {});
+    inline void show(const char *initialMessage) {
+        show(initialMessage ? std::string_view(initialMessage) : std::string_view{});
+    }
 
     // --- NEW: Show temporary message ---
     // Displays the message for a fixed duration, then closes automatically.
     // If the message has more lines than visible, it will auto-scroll.
-    void showTemporary(const char *message, unsigned long durationMs = 3000);
+    void showTemporary(std::string_view message, unsigned long durationMs = 3000);
+    inline void showTemporary(const char *message, unsigned long durationMs = 3000) {
+        showTemporary(message ? std::string_view(message) : std::string_view{}, durationMs);
+    }
 
     // Add a line of text (handles '\n' for multiple lines)
     // If the dialog is currently showing a temporary message, adding text
     // will make it permanent and stop auto-scrolling.
     // Returns *this to allow chaining.
-    DialogBox &addText(const char *text);
+    DialogBox &addText(std::string_view text);
+    inline DialogBox &addText(const char *text) {
+        return addText(text ? std::string_view(text) : std::string_view{});
+    }
 
     // Update handles temporary message timeout, dot animation, and auto-scrolling
     void update(unsigned long currentTime); // Pass current time
@@ -46,7 +55,6 @@ public:
     void scrollUp(int lines = 1);
     void scrollDown(int lines = 1);
     [[nodiscard]] bool isAtBottom() const;
-    [[nodiscard]] bool isAtTop() const; // Added for completeness
 private:
     Renderer &_renderer;
     // --- Stack-allocated line buffer (no heap fragmentation) ---
@@ -54,7 +62,6 @@ private:
     static const int MAX_LINE_LENGTH = 64; // Increased to accommodate <b> tags
     char _lineBuffers[MAX_DIALOG_LINES][MAX_LINE_LENGTH];
     int _numActiveLines = 0;
-    int _lineCapacity = MAX_DIALOG_LINES; // Always MAX_DIALOG_LINES with static array
     // --- END ---
 
     int _topLineIndex = 0;
@@ -105,10 +112,10 @@ private:
     void drawScrollbar();
     void drawScrollArrows();
     void drawTemporaryDots();
-    void processAndAddLine(const char* textLine);
-    void parseAndAppend(const char* text);
-    void _setInitialContent(const char *text);
+    void processAndAddLine(std::string_view textLine);
+    void parseAndAppend(std::string_view text);
+    void _setInitialContent(std::string_view text);
     void drawFormattedLine(const char *lineStr, int yPos, int clipRightX);
-    int getFormattedStrWidth(const char* str);
+    int getFormattedStrWidth(std::string_view str);
 };
 #endif // DIALOG_BOX_H

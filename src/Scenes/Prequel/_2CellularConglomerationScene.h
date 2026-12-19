@@ -18,9 +18,9 @@
 #define CELLULAR_CONGLOMERATION_SCENE_H
 
 #include "PrequelSceneBase.h"
-#include "FastNoiseLite.h"
-#include <memory>
-#include <vector>
+#include <array>
+#include <cstdint>
+#include "GlobalMappings.h"
 #include "../../ParticleSystem.h"
 #include "../../Helper/EffectsManager.h"
 #include "../../Helper/NoiseCache.h"
@@ -51,7 +51,6 @@ private:
     };
 
     static const int MAX_PROTO_CELLS = 10;
-    static constexpr size_t MAX_POTENTIAL_CLUSTERS = (MAX_PROTO_CELLS * (MAX_PROTO_CELLS - 1)) / 2;
     ProtoCell _cellPool[MAX_PROTO_CELLS];
     int _activeCellCount = 0; int _unbondedCellCount = 0; int _clusterLeadCount = 0;
     int _activeClusterId = -1; int _clusterSizeGoal = 5; int _bondedCellCountInLead = 0;
@@ -69,21 +68,20 @@ private:
     static const int TIMING_BAR_WIDTH = 40; static const int TIMING_BAR_HEIGHT = 5;
 
     CellSpecialization _selectedSpecType = CellSpecialization::TYPE_A;
-    int _selectedCellIndexInCluster = 0; std::vector<int> _activeClusterIndices;
+    int _selectedCellIndexInCluster = 0;
+    std::array<int, MAX_PROTO_CELLS> _activeClusterIndices{};
+    uint8_t _activeClusterCount = 0;
     int _specTypeACount = 0; int _specTypeBCount = 0; int _specTypeCCount = 0;
     int _specGoalA = 2; int _specGoalB = 2; int _specGoalC = 1;
 
     Stage2Phase _currentPhase = Stage2Phase::BONDING_IDLE;
-    FastNoiseLite _noise; FastNoiseLite _hazardNoise;
     
     // Optimization: Noise Caching
-    #include "GlobalMappings.h"
     static constexpr int NOISE_MAP_W = SCREEN_WIDTH / 2;
     static constexpr int NOISE_MAP_H = SCREEN_HEIGHT / 2;
     NoiseCache<NOISE_MAP_W, NOISE_MAP_H> _noiseCache;
     NoiseCache<NOISE_MAP_W, NOISE_MAP_H> _hazardCache;
     void updateNoiseMaps();
-    unsigned long _lastNoiseMapUpdateTime = 0;
 
     float _noiseOffsetX = 0.0f; float _noiseOffsetY = 0.0f;
     static constexpr float HAZARD_BASE_THRESHOLD = 0.65f;
@@ -92,11 +90,8 @@ private:
 
     int _bondingDifficultyLevel = 0; bool _enableHazards = false;
     bool _enableCellDrift = false; float _currentMaxDriftSpeed = 0.0f;
-    static constexpr float MAX_DRIFT_SPEED_AT_100_PERCENT = 0.10f;
 
     int _nextClusterId = 0; static const unsigned long CLUSTER_STICK_TIME_MS = 1000;
-    struct PotentialCluster { int q1_idx; int q2_idx; unsigned long overlapStartTime; };
-    std::vector<PotentialCluster> _potentialClusters;
 
     void onButton1Click(); void onButton2Click(); void onButton3Click();
 
@@ -105,7 +100,7 @@ private:
     void updateBondingTimingGame(unsigned long deltaTime);
     void startBondingTimingGame(int idx1, int idx2);
     void attemptBond(bool success, int idx1, int idx2);
-    void updateDifficultyAndCheckPhase(); float calculateOverallProgress();
+    void updateDifficultyAndCheckPhase();
     void drawBondingPhase(Renderer& renderer); void drawSpecializationPhase(Renderer& renderer);
     void drawHazards(Renderer& renderer); void drawBondingTimingGame(Renderer& renderer);
     void completeStage(); void triggerAbsorbEffect(float x, float y, int size);
@@ -122,7 +117,6 @@ public:
     void onSceneDraw(Renderer& renderer) override;
     
     void registerSceneInputs() override;
-    void onStageComplete() override;
 };
 
 #endif // CELLULAR_CONGLOMERATION_SCENE_H

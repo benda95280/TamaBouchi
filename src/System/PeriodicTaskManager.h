@@ -30,14 +30,13 @@ private:
     unsigned long _lastAutoSaveTime = 0;
     
     uint32_t _lastShootingStarDay = 0xFFFFFFFF;
-    int _targetDayOfWeek = -1;
     bool _shootingStarFiredToday = false;
 
     static const unsigned long ONE_MINUTE_MILLIS = 60000UL;
     static const unsigned long SICKNESS_CHECK_INTERVAL_MS = 10 * ONE_MINUTE_MILLIS;
     static const unsigned long STAT_ACCUMULATION_INTERVAL_MS = 1 * ONE_MINUTE_MILLIS;
 
-    void checkAndApplySickness(unsigned long currentTime);
+    void checkAndApplySickness();
 };
 
 #endif // PERIODIC_TASK_MANAGER_H

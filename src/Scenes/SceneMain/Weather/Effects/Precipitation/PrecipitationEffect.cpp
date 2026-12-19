@@ -36,7 +36,6 @@ void PrecipitationEffect::init(unsigned long currentTime) {
     int w = _context.renderer->getWidth();
     int h = _context.renderer->getHeight();
     for(int i=0; i<_config.maxParticles; ++i) {
-        _particles[i].active = false;
         resetParticle(i, w, h);
         // Scramble initial Y to prevent "sheets" of rain spawning at once
         _particles[i].y = _context.rng.next(0, h);

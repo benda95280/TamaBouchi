@@ -66,59 +66,16 @@ void BenchPage9_Unpack2Bpp::run(const BenchmarkTestData& data) {
     constexpr int ITER = 1000;
     constexpr size_t BYTES = 256; // 1024 pixels per iteration
 
-    // 1. Lookahead Runs (BASELINE)
-    {
-        volatile uint32_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < ITER / 2; ++i) {
-            sink += unpack_LookaheadRun(data.curBuffer.data(), BYTES);
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[0] = { "Lookahead Run", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / ((ITER / 2) * 1024.0f), 1.0f };
-    }
-
-    // 2. Pixel Shift & Mask
-    {
-        volatile uint32_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < ITER; ++i) {
-            sink += unpack_PixelShiftMask(data.curBuffer.data(), BYTES);
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[1] = { "Shift & Mask", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (ITER * 1024.0f), _results[0].avgCycles / (static_cast<float>(diff) / (ITER * 1024.0f)) };
-    }
-
-    // 3. Nibble Table LUT
-    {
-        volatile uint32_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < ITER; ++i) {
-            sink += unpack_NibbleTableLUT(data.curBuffer.data(), BYTES);
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[2] = { "Nibble LUT", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (ITER * 1024.0f), _results[0].avgCycles / (static_cast<float>(diff) / (ITER * 1024.0f)) };
-    }
-
-    // 4. Byte Word 32b LUT
-    {
-        volatile uint32_t sink = 0;
-        int64_t startUs = esp_timer_get_time();
-        uint32_t startCycles = esp_cpu_get_cycle_count();
-        for (int i = 0; i < ITER; ++i) {
-            sink += unpack_ByteWordLUT(data.curBuffer.data(), BYTES);
-            asm volatile("" : "+r"(sink));
-        }
-        uint32_t diff = esp_cpu_get_cycle_count() - startCycles;
-        _results[3] = { "Byte Word 32b", static_cast<uint32_t>(esp_timer_get_time() - startUs),
-                        static_cast<float>(diff) / (ITER * 1024.0f), _results[0].avgCycles / (static_cast<float>(diff) / (ITER * 1024.0f)) };
-    }
+    _results[0] = runBenchmark<uint32_t>("Lookahead Run", ITER / 2, (ITER / 2) * 1024.0f, 0.0f, [&](int) {
+        return unpack_LookaheadRun(data.curBuffer.data(), BYTES);
+    });
+    _results[1] = runBenchmark<uint32_t>("Shift & Mask", ITER, ITER * 1024.0f, _results[0].avgCycles, [&](int) {
+        return unpack_PixelShiftMask(data.curBuffer.data(), BYTES);
+    });
+    _results[2] = runBenchmark<uint32_t>("Nibble LUT", ITER, ITER * 1024.0f, _results[0].avgCycles, [&](int) {
+        return unpack_NibbleTableLUT(data.curBuffer.data(), BYTES);
+    });
+    _results[3] = runBenchmark<uint32_t>("Byte Word 32b", ITER, ITER * 1024.0f, _results[0].avgCycles, [&](int) {
+        return unpack_ByteWordLUT(data.curBuffer.data(), BYTES);
+    });
 }

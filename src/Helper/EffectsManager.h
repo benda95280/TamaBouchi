@@ -2,8 +2,9 @@
 #define EFFECTS_MANAGER_H
 
 #include <Arduino.h> 
-#include <vector> 
-#include <algorithm> // <<< NEW INCLUDE for std::swap (or use a manual swap)
+#include <algorithm>
+#include <cstdint>
+#include "GlobalMappings.h"
 
 // Forward declaration
 class Renderer;
@@ -31,10 +32,8 @@ public:
     void triggerFadeInFromBlack(unsigned long durationMs = 2000);
     bool isFading() const; 
     bool isFadeOutComplete() const;
-    bool isFadeInComplete() const;
     void drawFadeOverlay();
-    void resetFade(); 
-    void resetFadeOut(); // Aliased to resetFade for backward compatibility
+    void resetFade();
 
     // --- Shooting Star ---
     bool triggerShootingStar();
@@ -60,7 +59,6 @@ private:
     unsigned long _shakeEndTime = 0;
     float _baseShakeMagnitude = 0.0f;
     float _currentShakeMagnitude = 0.0f;
-    static const unsigned long SCREEN_SHAKE_DEFAULT_DURATION_MS = 200;
 
     // Fade In/Out State
     enum class FadeMode : uint8_t {
@@ -73,15 +71,28 @@ private:
     FadeMode _fadeMode = FadeMode::NONE;
     unsigned long _fadeStartTime = 0;
     unsigned long _fadeDurationMs = 2000;
-    float _fadeOutTargetCoverage = 0.0f; 
 
-    std::vector<bool> _fadeOverlayMask; 
+    static constexpr int FADE_PIXEL_CHUNK_SIZE = 2; // Try 4 or 8 if still laggy
+    static constexpr int MAX_FADE_CHUNKS = (SCREEN_WIDTH / FADE_PIXEL_CHUNK_SIZE) * (SCREEN_HEIGHT / FADE_PIXEL_CHUNK_SIZE);
+    uint8_t _fadeOverlayMask[(MAX_FADE_CHUNKS + 7) / 8]{};
     int _fadeMaskWidthChunks = 0;
     int _fadeMaskHeightChunks = 0;
-    static const int FADE_PIXEL_CHUNK_SIZE = 2; // Try 4 or 8 if still laggy
 
-    std::vector<int> _shuffledChunkIndices;
+    // 0-byte full-period LCG permutation state over [0, 2048)
+    uint16_t _permState = 0;
+    uint16_t _permMultiplier = 137;
+    uint16_t _permIncrement = 1;
+    uint16_t _permXor = 0;
     int _processedChunkIndex = 0;
+
+    void startFade(FadeMode mode, unsigned long durationMs, bool initialMaskState);
+    inline void setChunkMask(int idx, bool val) {
+        if (val) _fadeOverlayMask[idx >> 3] |= static_cast<uint8_t>(1u << (idx & 7));
+        else _fadeOverlayMask[idx >> 3] &= static_cast<uint8_t>(~(1u << (idx & 7)));
+    }
+    [[nodiscard]] inline bool getChunkMask(int idx) const {
+        return (_fadeOverlayMask[idx >> 3] & static_cast<uint8_t>(1u << (idx & 7))) != 0;
+    }
 };
 
 #endif // EFFECTS_MANAGER_H

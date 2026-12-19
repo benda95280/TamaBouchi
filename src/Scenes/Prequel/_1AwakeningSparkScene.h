@@ -14,8 +14,8 @@
 
 #include "PrequelSceneBase.h"
 #include "FastNoiseLite.h"
-#include <memory>
-#include <vector>
+#include <array>
+#include <cstdint>
 #include "../../Helper/NoiseCache.h"
 #include "../../ParticleSystem.h"
 #include "../../Helper/EffectsManager.h"
@@ -34,23 +34,18 @@ public:
     void onSceneUpdate(unsigned long deltaTime) override;
     void onSceneDraw(Renderer& renderer) override;
     void registerSceneInputs() override;
-    
-    void onStageComplete() override;
 
 
 private:
-    FastNoiseLite _noise;
     static constexpr int NOISE_MAP_W = SCREEN_WIDTH / 2;
     static constexpr int NOISE_MAP_H = SCREEN_HEIGHT / 2;
     NoiseCache<NOISE_MAP_W, NOISE_MAP_H> _noiseCache;
 
     FastNoiseLite _pulseNoise;
-    FastNoiseLite _badQuantaWaveNoise;
     float _noiseOffsetX = 0.0f;
     float _noiseOffsetY = 0.0f;
     float _baseBackgroundScrollSpeedX = 0.003f;
     float _baseBackgroundScrollSpeedY = 0.0015f;
-    unsigned long _startTime = 0;
     bool _sparkIsInNebula = false;
     int _currentDifficultyLevel = 0;
 
@@ -108,8 +103,9 @@ private:
 
     int _nextClusterId = 0;
     static const unsigned long CLUSTER_STICK_TIME_MS = 1000;
-    struct PotentialCluster { int q1_idx; int q2_idx; unsigned long overlapStartTime; };
-    std::vector<PotentialCluster> _potentialClusters;
+    struct PotentialCluster { uint8_t q1_idx; uint8_t q2_idx; unsigned long overlapStartTime; };
+    std::array<PotentialCluster, MAX_POTENTIAL_CLUSTERS> _potentialClusters{};
+    uint8_t _potentialClusterCount = 0;
 
     bool _isAttracting = false;
     unsigned long _attractStartTime = 0;
