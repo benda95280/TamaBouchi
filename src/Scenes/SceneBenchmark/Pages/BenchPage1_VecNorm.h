@@ -4,7 +4,7 @@
 class BenchPage1_VecNorm : public IBenchmarkPage {
 public:
     const char* getTitle() const override { return "2/8: 2D VECTOR NORM"; }
-    const char* getConsoleHeader() const override { return "[2/8: 2D VECTOR NORMALIZATION]"; }
+    const char* getConsoleHeader() const override { return "2D VECTOR NORMALIZATION"; }
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }
     size_t getResultCount() const override { return _results.size(); }

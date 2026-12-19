@@ -4,7 +4,7 @@
 class BenchPage2_SqrtAtan2 : public IBenchmarkPage {
 public:
     const char* getTitle() const override { return "3/8: DIRECT SQRT & ATAN2"; }
-    const char* getConsoleHeader() const override { return "[3/8: DIRECT SQRT & ATAN2]"; }
+    const char* getConsoleHeader() const override { return "DIRECT SQRT & ATAN2"; }
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }
     size_t getResultCount() const override { return _results.size(); }

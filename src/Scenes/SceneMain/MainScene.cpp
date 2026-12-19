@@ -5,17 +5,11 @@
 #include "InputManager.h"
 #include "Renderer.h"
 #include <U8g2lib.h>
-#include "../../Graphics.h"
-#include "character/level0/CharacterGraphics_L0.h"
-#include "../../GameStats.h"
-#include "../../Animator.h"
+#include "GameStats.h"
 #include "IconMenuManager.h"
 #include <Arduino.h>
 #include <memory>
-#include "../../SerialForwarder.h"
-#include "character/CharacterManager.h"
-#include <vector>
-#include "FastNoiseLite.h"
+#include "Character/CharacterManager.h"
 #include <cmath>
 #include "../../DialogBox/DialogBox.h"
 #include "../../Helper/PathGenerator.h"
@@ -100,6 +94,8 @@ void MainScene::onSceneEnter()
     }
 
     _gameContext->characterManager->updateLevel(_gameContext->gameStats->age);
+    _lastHandledAge = _gameContext->gameStats->age;
+    _lastManagedLevel = _gameContext->characterManager->getCurrentManagedLevel();
 
     _iconMenuManager.setupLayout();
     _iconMenuManager.resetSelection();
@@ -302,23 +298,29 @@ void MainScene::onSceneUpdate(unsigned long deltaTime)
     
     updateMenuAnimations(dtSeconds); 
 
-    if (_gameContext->characterManager->getCurrentManagedLevel() != _gameContext->gameStats->age)
+    if (_gameContext->gameStats->age != _lastHandledAge)
     {
-        _gameContext->characterManager->updateLevel(_gameContext->gameStats->age);
-        
-        GraphicAssetData staticAsset;
-        if (_gameContext->characterManager->getGraphicAssetData(GraphicType::STATIC_IDLE, staticAsset) && staticAsset.isValid()) {
-            const int corePaddingX = 4;
-            const int corePaddingY = 2;
-            Rect charCoreRect = {
-                targetEggX + corePaddingX, 
-                targetEggY + corePaddingY, 
-                staticAsset.width - (corePaddingX * 2), 
-                staticAsset.height - (corePaddingY * 2)
-            };
-            _proceduralBackground.init(*_gameContext, charCoreRect);
+        _lastHandledAge = _gameContext->gameStats->age;
+        _gameContext->characterManager->updateLevel(_lastHandledAge);
+        const uint32_t newManagedLevel = _gameContext->characterManager->getCurrentManagedLevel();
+        if (newManagedLevel != _lastManagedLevel)
+        {
+            _lastManagedLevel = newManagedLevel;
+            GraphicAssetData staticAsset;
+            if (_gameContext->characterManager->getGraphicAssetData(GraphicType::STATIC_IDLE, staticAsset) && staticAsset.isValid()) {
+                const int corePaddingX = 4;
+                const int corePaddingY = 2;
+                Rect charCoreRect = {
+                    targetEggX + corePaddingX,
+                    targetEggY + corePaddingY,
+                    staticAsset.width - (corePaddingX * 2),
+                    staticAsset.height - (corePaddingY * 2)
+                };
+                _proceduralBackground.init(*_gameContext, charCoreRect);
+            }
+            debugPrintf(DebugFeature::SCENES, "MainScene::update - Character level updated to %lu (age %lu), background regenerated.\r\n",
+                        static_cast<unsigned long>(newManagedLevel), static_cast<unsigned long>(_lastHandledAge));
         }
-        debugPrintf(DebugFeature::SCENES, "MainScene::update - Character level updated to %u, background regenerated.\r\n", _gameContext->gameStats->age);
     }
 
     if (getDialogBox() && getDialogBox()->isActive())

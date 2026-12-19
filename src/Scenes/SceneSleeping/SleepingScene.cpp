@@ -6,7 +6,6 @@
 #include "GameStats.h"
 #include "Localization.h"
 #include <U8g2lib.h>
-#include "SerialForwarder.h"
 #include <cmath> 
 #include "../../DebugUtils.h"
 #include "DialogKeys.h" 
@@ -168,10 +167,10 @@ void SleepingScene::updateSleepState(unsigned long currentTime, unsigned long de
             _lastFlyingZSpawnTime = currentTime;
             if (!_gameContext->characterManager) return;
 
-            GraphicAssetData baseAsset;
             int charW = 32;
-            if (_gameContext->characterManager->getGraphicAssetData(GraphicType::STATIC_IDLE, baseAsset) && baseAsset.isValid()) {
-                charW = baseAsset.width;
+            const GraphicAssetData* baseAsset = _gameContext->characterManager->getGraphicAssetDataPtr(GraphicType::STATIC_IDLE);
+            if (baseAsset && baseAsset->isValid()) {
+                charW = baseAsset->width;
             }
             float spawnX = _targetEggX + _gameContext->rng.next(charW / 4, charW * 3 / 4);
             float spawnY = _targetEggY - 5; 
@@ -204,9 +203,9 @@ void SleepingScene::drawCharacter(Renderer& renderer) {
     if (!_gameContext->characterManager) return; 
     CharacterManager* characterManager = _gameContext->characterManager;
 
-    GraphicAssetData baseAsset;
-    if (characterManager->getGraphicAssetData(GraphicType::STATIC_IDLE, baseAsset) && baseAsset.isValid()) {
-        AssetDrawer::draw(renderer, _targetEggX, _targetEggY, baseAsset);
+    const GraphicAssetData* baseAsset = characterManager->getGraphicAssetDataPtr(GraphicType::STATIC_IDLE);
+    if (baseAsset && baseAsset->isValid()) {
+        AssetDrawer::draw(renderer, _targetEggX, _targetEggY, *baseAsset);
     } else {
         debugPrint(DebugFeature::SCENES, "SleepingScene Warning: STATIC_IDLE character bitmap not available!");
     }
@@ -217,15 +216,15 @@ void SleepingScene::drawSleepIndicator(Renderer& renderer) {
     U8G2* u8g2 = _gameContext->display;
     CharacterManager* characterManager = _gameContext->characterManager;
 
-    GraphicAssetData baseAsset;
-    if (!characterManager->getGraphicAssetData(GraphicType::STATIC_IDLE, baseAsset) || !baseAsset.isValid()) {
+    const GraphicAssetData* baseAsset = characterManager->getGraphicAssetDataPtr(GraphicType::STATIC_IDLE);
+    if (!baseAsset || !baseAsset->isValid()) {
         debugPrint(DebugFeature::SCENES, "SleepingScene: Could not get base asset dimensions for sleep indicator.");
         return;
     }
     const char* zChar1 = _sleepIndicatorState ? "z" : "Z";
     const char* zChar2 = _sleepIndicatorState ? "Z" : "z";
     int zX1 = _targetEggX - 6; int zY1 = _targetEggY + 3;
-    int zX2 = _targetEggX + baseAsset.width - 2; int zY2 = _targetEggY + 6;
+    int zX2 = _targetEggX + baseAsset->width - 2; int zY2 = _targetEggY + 6;
     DrawColorGuard colorGuard(u8g2, 1);
     u8g2->setFont(FONT_MEDIUM);
     u8g2->drawStr(renderer.getXOffset() + zX1, renderer.getYOffset() + zY1, zChar1);

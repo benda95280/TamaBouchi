@@ -3,32 +3,22 @@
 #include "GameStats.h"
 #include "DebugUtils.h"
 #include "Scenes/SceneMain/Weather/WeatherTypes.h"
-#include "SerialForwarder.h"
 #include <algorithm>
 #include <cmath>
-#include <U8g2lib.h>
 #include "Scenes/SceneMain/Weather/Effects/BirdManager.h"
 #include "System/GameContext.h"
 
 
-static bool iequals(std::string_view a, std::string_view b) {
-    if (a.size() != b.size()) return false;
-    for (size_t i = 0; i < a.size(); ++i) {
-        if (tolower(a[i]) != tolower(b[i])) return false;
-    }
-    return true;
-}
-
-static const WeatherInfo weatherDefinitions[] = {
-    {WeatherType::NONE,        60, 5 * 60000, 15 * 60000},
-    {WeatherType::SUNNY,       15, 3 * 60000, 10 * 60000},
-    {WeatherType::CLOUDY,      15, 4 * 60000, 12 * 60000},
-    {WeatherType::RAINY,       10, 2 * 60000, 6 * 60000},
-    {WeatherType::HEAVY_RAIN,   5, 2 * 60000, 5 * 60000},
-    {WeatherType::SNOWY,       10, 3 * 60000, 8 * 60000},
-    {WeatherType::HEAVY_SNOW,   5, 2 * 60000, 6 * 60000},
-    {WeatherType::STORM,        5, 2 * 60000, 5 * 60000},
-    {WeatherType::RAINBOW,      5, 1 * 60000, 2 * 60000}
+static constexpr WeatherInfo weatherDefinitions[] = {
+    {WeatherType::NONE,        60, 5UL * ONE_MINUTE_MS, 15UL * ONE_MINUTE_MS},
+    {WeatherType::SUNNY,       15, 3UL * ONE_MINUTE_MS, 10UL * ONE_MINUTE_MS},
+    {WeatherType::CLOUDY,      15, 4UL * ONE_MINUTE_MS, 12UL * ONE_MINUTE_MS},
+    {WeatherType::RAINY,       10, 2UL * ONE_MINUTE_MS,  6UL * ONE_MINUTE_MS},
+    {WeatherType::HEAVY_RAIN,   5, 2UL * ONE_MINUTE_MS,  5UL * ONE_MINUTE_MS},
+    {WeatherType::SNOWY,       10, 3UL * ONE_MINUTE_MS,  8UL * ONE_MINUTE_MS},
+    {WeatherType::HEAVY_SNOW,   5, 2UL * ONE_MINUTE_MS,  6UL * ONE_MINUTE_MS},
+    {WeatherType::STORM,        5, 2UL * ONE_MINUTE_MS,  5UL * ONE_MINUTE_MS},
+    {WeatherType::RAINBOW,      5, 1UL * ONE_MINUTE_MS,  2UL * ONE_MINUTE_MS}
 };
 static const size_t weatherDefinitionCount = sizeof(weatherDefinitions) / sizeof(weatherDefinitions[0]);
 
@@ -197,7 +187,7 @@ void WeatherManager::init() {
             }
         }
         unsigned long estimatedTotalDuration = (minDuration + maxDuration) / 2;
-        if (estimatedTotalDuration == 0) estimatedTotalDuration = 5 * 60000;
+        if (estimatedTotalDuration == 0) estimatedTotalDuration = 5UL * ONE_MINUTE_MS;
         _currentWeatherDuration = estimatedTotalDuration;
         _currentWeatherStartTime = _context.gameStats->nextWeatherChangeTime - estimatedTotalDuration;
         if (_currentWeatherStartTime > currentTime) _currentWeatherStartTime = currentTime;
@@ -401,7 +391,7 @@ void WeatherManager::selectNextWeather(unsigned long currentTime) {
     }
 
 
-    unsigned long minDur = 5 * 60000, maxDur = 15 * 60000;
+    unsigned long minDur = 5UL * ONE_MINUTE_MS, maxDur = 15UL * ONE_MINUTE_MS;
     for (size_t i = 0; i < weatherDefinitionCount; ++i) {
         if (weatherDefinitions[i].type == _pendingNextWeatherType) {
             minDur = weatherDefinitions[i].minDurationMs; maxDur = weatherDefinitions[i].maxDurationMs; break;
@@ -474,9 +464,9 @@ void WeatherManager::forceAddSecondaryEffect(std::string_view effectName) {
     GameMath::copyStringView(effectName, effectBuf, sizeof(effectBuf));
 
     WeatherType effectTypeToAdd;
-    if (iequals(effectName, "fog")) effectTypeToAdd = WeatherType::FOG;
-    else if (iequals(effectName, "aurora")) effectTypeToAdd = WeatherType::AURORA;
-    else if (iequals(effectName, "windy")) effectTypeToAdd = WeatherType::WINDY;
+    if (GameMath::iequals(effectName, "fog")) effectTypeToAdd = WeatherType::FOG;
+    else if (GameMath::iequals(effectName, "aurora")) effectTypeToAdd = WeatherType::AURORA;
+    else if (GameMath::iequals(effectName, "windy")) effectTypeToAdd = WeatherType::WINDY;
     else {
         debugPrintf(DebugFeature::WEATHER, "Unknown effect to add: %s\r\n", effectBuf);
         return;

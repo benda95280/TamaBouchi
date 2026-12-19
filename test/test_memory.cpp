@@ -73,16 +73,13 @@ void test_fragmentation() {
         free(ptrs[i]);
     }
     
-    // Allocate smaller blocks to fill holes
-    for (int i = 0; i < 10; i++) {
+    // Allocate smaller blocks into the freed even slots
+    for (int i = 0; i < 20; i += 2) {
         ptrs[i] = malloc(50);
     }
-    
-    // Free remaining
-    for (int i = 1; i < 20; i += 2) {
-        free(ptrs[i]);
-    }
-    for (int i = 0; i < 10; i++) {
+
+    // Free all 20 slots exactly once
+    for (int i = 0; i < 20; i++) {
         free(ptrs[i]);
     }
     

@@ -101,6 +101,7 @@ enum class StringKey {
     WIFI_STATUS_CONN_LOST,
     WIFI_STATUS_NO_SSID,
     WIFI_STATUS_CONNECTING,
+    PREQUEL_STAGE1_LOW_ENERGY,
 
     _STRING_KEY_COUNT 
 };
@@ -124,7 +125,7 @@ inline constexpr auto translations_en_arr = std::to_array<const char*>({
     "Stage 2: Formation",
     "Guide cells, avoid voids.",
     "LEFT/RIGHT nudges.",
-    "OK near cells -> Bond Game!",
+    "OK: Bond (or Recall).",
     "Press OK in the zone!",
     "Specialization: A:2 B:2 C:1",
     "LEFT cycles type.",
@@ -132,8 +133,8 @@ inline constexpr auto translations_en_arr = std::to_array<const char*>({
     "OK applies type.",
     "Stage 3: The Journey",          
     "Navigate the abstract flow.",   
-    "Buttons adapt to zones.",       
-    "OK (Long) to close dialog.",    
+    "L/R steer, OK boost/turn.",     
+    "QTE: < L, > R, O OK.",          
     "Match Sequence!",               
     "Gate Opened!",                  
     "Gate Sequence Failed!",         
@@ -143,14 +144,15 @@ inline constexpr auto translations_en_arr = std::to_array<const char*>({
     "Stage 4: Shell Weave",
     "Collect A, B, C fragments.",
     "Match target pattern above.",
-    "L/R moves, OK no action yet.",
+    "L/R: move, OK: catch letter.",
     // Weather Names
     "Clear", "Sunny", "Cloudy", "Rainy", "Heavy Rain", "Snowy", "Heavy Snow", "Storm", "Rainbow", "Windy", "Fog", "Aurora", "Unknown",
     // Moon Phases
     "New Moon", "Waxing Crescent", "First Quarter", "Waxing Gibbous", "Full Moon", "Waning Gibbous", "Last Quarter", "Waning Crescent",
     // Additional UI / Status labels
     "Fine", "N/A", "Segment Woven!",
-    "Status: Enabled", "Status: Disabled", "Disconnected", "Connect Fail", "Conn Lost", "No SSID Avail", "Connecting..."
+    "Status: Enabled", "Status: Disabled", "Disconnected", "Connect Fail", "Conn Lost", "No SSID Avail", "Connecting...",
+    "Need more energy!"
 });
 
 inline constexpr auto translations_fr_arr = std::to_array<const char*>({
@@ -172,7 +174,7 @@ inline constexpr auto translations_fr_arr = std::to_array<const char*>({
     "Etape 2: Formation",
     "Guidez cellules, evitez vides.",
     "GAUCHE/DROITE pousse.",
-    "OK pres cellules -> Jeu Lien!",
+    "OK: Lier (ou Rappeler).",
     "Appuyez OK dans la zone!",
     "Specialisation: A:2 B:2 C:1",
     "GAUCHE change type.",
@@ -180,8 +182,8 @@ inline constexpr auto translations_fr_arr = std::to_array<const char*>({
     "OK applique type.",
     "Etape 3: Le Voyage",            
     "Naviguez le flux abstrait.",    
-    "Boutons adaptes aux zones.",    
-    "OK (Long) ferme dialogue.",     
+    "G/D: bouger, OK: boost/tour.",  
+    "QTE: < G, > D, O OK.",          
     "Suivez la Sequence!",           
     "Porte Ouverte!",                
     "Sequence Porte Echouee!",       
@@ -191,14 +193,15 @@ inline constexpr auto translations_fr_arr = std::to_array<const char*>({
     "Etape 4: Tissage",
     "Collectez fragments A, B, C.",
     "Suivez le patron ci-dessus.",
-    "G/D bouge, OK rien pour l'instant.",
+    "G/D: bouger, OK: attraper.",
     // Weather Names
     "Degage", "Ensoleille", "Nuageux", "Pluvieux", "Forte Pluie", "Neigeux", "Fortes Neiges", "Orage", "Arc-en-ciel", "Venteux", "Brouillard", "Aurore", "Inconnu",
     // Moon Phases
     "Nouvelle lune", "Premier croissant", "Premier quartier", "Lune gibbeuse croissante", "Pleine lune", "Lune gibbeuse decroissante", "Dernier quartier", "Dernier croissant",
     // Additional UI / Status labels
     "Bien", "N/A", "Segment Tisse !",
-    "Statut: Actif", "Statut: Inactif", "Deconnecte", "Echec Conn.", "Conn. Perdue", "SSID Absent", "Connexion..."
+    "Statut: Actif", "Statut: Inactif", "Deconnecte", "Echec Conn.", "Conn. Perdue", "SSID Absent", "Connexion...",
+    "Pas assez d'energie!"
 });
 
 static_assert(translations_en_arr.size() == static_cast<size_t>(StringKey::_STRING_KEY_COUNT), "EN translations count mismatch");

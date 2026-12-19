@@ -8,6 +8,7 @@
 #include <string_view>
 #include <functional>
 #include "SerialForwarder.h"
+#include "Helper/LineEditor.h"
 #include "Scenes/SceneMain/Weather/WeatherTypes.h"
 #include "GameStats.h"
 #include "System/DeepSleepController.h"
@@ -30,15 +31,41 @@ public:
         processSerialCommand(command ? std::string_view(command) : std::string_view{});
     }
 
-    // Flash-resident command list metadata for WebSerial Tab autocomplete
+    // Flash-resident command & argument metadata (Commando-style, zero-heap)
+    enum class ArgType : uint8_t {
+        INT = 0,
+        FLOAT,
+        STRING,
+        ENUM,
+        DYNAMIC
+    };
+
+    enum class DynamicSource : uint8_t {
+        NONE = 0,
+        SCENES,
+        DEBUG_FLAGS
+    };
+
+    struct ArgSpec {
+        const char* name;
+        ArgType type;
+        bool optional = false;
+        const char* const* choices = nullptr;
+        size_t choiceCount = 0;
+        DynamicSource dynamicSource = DynamicSource::NONE;
+        int32_t minVal = 0; // INT: raw integer; FLOAT: scaled by 100 (e.g. -200 => -2.00)
+        int32_t maxVal = 0;
+    };
+
     static constexpr size_t getCommandCount() { return NUM_COMMANDS; }
     static const char* getCommandName(size_t index);
+    static void writeSchemaJson(Print& out, const GameContext& ctx);
 
 private:
     GameContext& _context;
 
-    char _commandBuffer[128];
-    int _commandLen = 0;
+    static constexpr size_t COMMAND_BUF_SIZE = 128;
+    LineEditor<COMMAND_BUF_SIZE> _lineEditor;
     portMUX_TYPE _promptMux = portMUX_INITIALIZER_UNLOCKED;
 
     static void redrawPromptCallback(void* ctx, HardwareSerial& out);
@@ -49,6 +76,8 @@ private:
     struct CmdEntry {
         const char* name;
         CommandHandler handler;
+        const ArgSpec* args = nullptr;
+        size_t argCount = 0;
     };
 
     static constexpr size_t NUM_COMMANDS = 36;
@@ -102,6 +131,12 @@ private:
     void printSystemInfo();
 
     static void splitArgs(std::string_view args, std::string_view& arg1, std::string_view& arg2);
+    static const CmdEntry* findCommand(std::string_view name);
+    static const ArgSpec* findCommandArg(std::string_view cmdName, size_t argIndex);
+    bool validateIntArg(std::string_view cmdName, size_t argIndex, int value, bool& outValid);
+    bool validateFloatArg(std::string_view cmdName, size_t argIndex, float value, bool& outValid);
+    void handleTabCompletion();
+    void redrawPromptLine();
 
     // Helper for case-insensitive string_view comparison
     static bool iequals(std::string_view a, std::string_view b);

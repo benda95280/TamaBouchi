@@ -4,7 +4,7 @@
 #include <cmath>
 #include "System/GameContext.h"
 #include "DebugUtils.h"
-#include "SerialForwarder.h"
+#include "GlobalMappings.h"
 #include "Renderer.h"
 #include "Helper/AssetDrawer.h"
 #include "Helper/DrawColorGuard.h"
@@ -43,12 +43,12 @@ void StormWeatherEffect::update(unsigned long currentTime)
         _strikeCountLast10s = 0;
         _last10sBoundary = currentTime;
     }
-    if (currentTime - _lastMinuteBoundary >= 60000)
+    if (currentTime - _lastMinuteBoundary >= ONE_MINUTE_MS)
     {
         _strikeCountLastMinute = 0;
         _lastMinuteBoundary = currentTime;
     }
-    if (currentTime - _lastMinuteBoundaryFullscreen >= 60000)
+    if (currentTime - _lastMinuteBoundaryFullscreen >= ONE_MINUTE_MS)
     {
         _fullscreenStrikeCountLastMinute = 0;
         _lastMinuteBoundaryFullscreen = currentTime;
@@ -69,7 +69,7 @@ void StormWeatherEffect::update(unsigned long currentTime)
         static unsigned long lastHeapCheck = 0;
         static bool isHeapLow = false;
         
-        if (currentTime - lastHeapCheck > 1000) { // Only query heap once per second
+        if (currentTime - lastHeapCheck > ONE_SECOND_MS) { // Only query heap once per second
             isHeapLow = (ESP.getFreeHeap() < SystemCleanup::HEAP_WARNING_THRESHOLD);
             lastHeapCheck = currentTime;
         }
@@ -146,7 +146,11 @@ void StormWeatherEffect::triggerLightning(unsigned long currentTime)
                 newStrike.type = StrikeType::SMALL_2;
                 asset = getStrike2Asset();
             }
-            newStrike.x = _context.rng.next(0, renderer.getWidth() - asset->width);
+            if (!asset || asset->frameCount <= 0 || asset->frameDurationMs == 0) {
+                continue;
+            }
+            const int maxX = renderer.getWidth() - asset->width;
+            newStrike.x = (maxX > 0) ? _context.rng.next(0, maxX) : 0;
             newStrike.y = 0;
             newStrike.screenFlash = (_context.rng.next(100) < 15);
         }

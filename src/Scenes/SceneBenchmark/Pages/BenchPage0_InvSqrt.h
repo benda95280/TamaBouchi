@@ -4,7 +4,7 @@
 class BenchPage0_InvSqrt : public IBenchmarkPage {
 public:
     const char* getTitle() const override { return "1/8: INVSQRT 1/SQRT(X)"; }
-    const char* getConsoleHeader() const override { return "[1/8: INVSQRT 1/SQRT(X)]"; }
+    const char* getConsoleHeader() const override { return "INVSQRT 1/SQRT(X)"; }
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }
     size_t getResultCount() const override { return _results.size(); }

@@ -3,7 +3,7 @@
 
 #include "FastNoiseLite.h" // <-- Corrected include path
 #include <array>
-#include <Arduino.h> // For random()
+#include "FastRNG.h"
 #include <cstddef>
 #include <cstdint>  // For int16_t
 #include "GlobalMappings.h"

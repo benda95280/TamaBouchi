@@ -267,7 +267,7 @@ document.getElementById('heap_tooltip').textContent = 'Used: ' + used + ' / Tota
 
 }).catch(e=>console.error('Error fetching stats:',e));}
 function tcpAction(op){
-  fetch('/tcp_action?op='+encodeURIComponent(op),{method:'POST'}).then(()=>fetchTcpStatus()).catch(()=>{});
+  fetch('/tcp_action',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'op='+encodeURIComponent(op)}).then(()=>fetchTcpStatus()).catch(()=>{});
 }
 function fetchTcpStatus(){
   fetch('/tcp_status').then(r=>r.json()).then(d=>{

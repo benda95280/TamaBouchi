@@ -26,7 +26,7 @@ SerialForwarder::SerialForwarder(WebSerial* webSerial, HardwareSerial* hwSerial)
 SerialForwarder::~SerialForwarder() {
     if (_flushTaskHandle) {
         _stopping.store(true, std::memory_order_release);
-        xTaskNotifyGive(_flushTaskHandle);
+        xTaskNotifyGiveIndexed(_flushTaskHandle, 1);
         // Give flushTask a brief window to exit cleanly before freeing resources
         for (int i = 0; i < 25 && _flushTaskHandle != nullptr; ++i) {
             vTaskDelay(pdMS_TO_TICKS(10));
@@ -51,12 +51,10 @@ size_t SerialForwarder::write(uint8_t character) {
 }
 
 size_t SerialForwarder::write(const uint8_t *buffer, size_t size) {
-    // [FIX] Detect if we are inside a hardware interrupt/panic
+    // HardwareSerial is not guaranteed ISR-safe; drop safely instead of blocking/panicking in ISR context.
     if (xPortInIsrContext()) {
-        if (_hwSerial && _hwSerial->availableForWrite() >= size) {
-            _hwSerial->write(buffer, size);
-        }
-        return size; 
+        _droppedBytes.fetch_add(size, std::memory_order_relaxed);
+        return size;
     }
 
     if (_mutex && xSemaphoreTake(_mutex, pdMS_TO_TICKS(50)) != pdTRUE) {
@@ -120,7 +118,7 @@ void SerialForwarder::updateClientCount(int count) {
     }
 
     if (count > 0 && _flushTaskHandle) {
-        xTaskNotifyGive(_flushTaskHandle);
+        xTaskNotifyGiveIndexed(_flushTaskHandle, 1);
     }
 }
 
@@ -131,7 +129,7 @@ void SerialForwarder::enableWebSerial(bool enable) {
         // fail while flushTask is blocked inside xStreamBufferReceive().
         _resetStreamPending.store(true, std::memory_order_release);
         if (_flushTaskHandle) {
-            xTaskNotifyGive(_flushTaskHandle);
+            xTaskNotifyGiveIndexed(_flushTaskHandle, 1);
         }
     }
 }
@@ -209,7 +207,7 @@ void SerialForwarder::flushTask(void* parameter) {
             }
             if (self->_mutex) xSemaphoreGive(self->_mutex);
 
-            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            ulTaskNotifyTakeIndexed(1, pdTRUE, portMAX_DELAY);
             continue;
         }
 

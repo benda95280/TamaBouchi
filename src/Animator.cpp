@@ -1,14 +1,9 @@
 #include "Animator.h"
-#include <U8g2lib.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include "esp_timer.h"
 #include "DebugUtils.h"
 #include "Helper/AssetDrawer.h"
-#include "Helper/FastDraw.h"
-#include "Helper/TrigUtils.h"
-#include "Helper/FixedPoint.h"
 #include "GlobalMappings.h"
 
 // --- Constructors ---

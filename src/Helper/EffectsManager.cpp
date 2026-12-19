@@ -6,6 +6,7 @@
 #include <cstring>
 #include "../DebugUtils.h"
 #include "FastDraw.h"
+#include "FastRNG.h"
 
 constexpr float SHAKE_BASE_MULTIPLIER = 1.5f;
 
@@ -58,8 +59,9 @@ void EffectsManager::applyEffectOffset(int& xOffset, int& yOffset) {
     if (_isShaking) {
         int currentMagInt = static_cast<int>(std::roundf(_currentShakeMagnitude));
         if (currentMagInt > 0) {
-            xOffset += random(-currentMagInt, currentMagInt + 1);
-            yOffset += random(-currentMagInt, currentMagInt + 1);
+            FastRNG& rng = FastRNG::fallback();
+            xOffset += rng.next(-currentMagInt, currentMagInt + 1);
+            yOffset += rng.next(-currentMagInt, currentMagInt + 1);
         }
     }
 }
@@ -78,11 +80,12 @@ void EffectsManager::resetFade() {
 bool EffectsManager::triggerShootingStar() {
     if (_shootingStar.active) return false;
     _shootingStar.active = true;
-    _shootingStar.x = random(0, _renderer.getWidth());
+    FastRNG& rng = FastRNG::fallback();
+    _shootingStar.x = static_cast<float>(rng.next(0, _renderer.getWidth()));
     _shootingStar.y = 0;
-    _shootingStar.vx = ((float)random(15, 30) / 10.0f) * (random(0,2) == 0 ? 1 : -1);
-    _shootingStar.vy = (float)random(10, 25) / 10.0f;
-    _shootingStar.tailLength = random(10, 20);
+    _shootingStar.vx = (static_cast<float>(rng.next(15, 30)) / 10.0f) * (rng.next(2) == 0 ? 1.0f : -1.0f);
+    _shootingStar.vy = static_cast<float>(rng.next(10, 25)) / 10.0f;
+    _shootingStar.tailLength = rng.next(10, 20);
     return true;
 }
 

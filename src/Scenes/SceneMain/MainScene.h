@@ -1,9 +1,8 @@
 #pragma once
 #include "../BaseGameScene.h"
-#include <vector>
 #include <memory>
 #include "../../Animator.h"
-#include "character/CharacterManager.h"
+#include "Character/CharacterManager.h"
 #include "Scenes/SceneMain/Weather/WeatherManager.h"
 #include "IconMenuManager.h"
 #include "../../Helper/PathGenerator.h"
@@ -39,7 +38,7 @@ public:
 private:
     static const unsigned long FALLING_ANIMATION_DURATION_MS = 500;
     static const unsigned long MIN_IDLE_ANIM_INTERVAL_MS = 20000;
-    static const unsigned long MAX_IDLE_ANIM_INTERVAL_MS = 60000;
+    static constexpr unsigned long MAX_IDLE_ANIM_INTERVAL_MS = ONE_MINUTE_MS;
     static const int MENU_BAR_HEIGHT = IconMenuManager::ICON_HEIGHT + 2 * IconMenuManager::ICON_SPACING;
     static constexpr float MENU_ANIMATION_SPEED = 8.0f; 
 
@@ -61,6 +60,8 @@ private:
     float _bottomMenuYTarget;
 
     bool _isFirstEntry = true;
+    uint32_t _lastHandledAge = UINT32_MAX;
+    uint32_t _lastManagedLevel = UINT32_MAX;
     
     void scheduleNextIdleAnimation(unsigned long currentTime);
     void handleMenuAction(IconAction action);

@@ -8,10 +8,12 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include "../Helper/LineEditor.h"
 
 class AsyncWebServer;
 class SerialForwarder;
 class SerialCommandHandler;
+class WiFiManager;
 
 // Minimal single-client Raw TCP / Telnet shell (port 23) with web approval gate.
 // Zero extra FreeRTOS tasks, zero heap buffers when idle.
@@ -29,7 +31,7 @@ public:
     TcpShellServer();
     ~TcpShellServer();
 
-    void begin(AsyncWebServer* httpServer, SerialForwarder* forwarder, SerialCommandHandler* cmdHandler);
+    void begin(AsyncWebServer* httpServer, SerialForwarder* forwarder, SerialCommandHandler* cmdHandler, WiFiManager* wifiManager = nullptr);
     void update();
 
 private:
@@ -40,6 +42,7 @@ private:
     AsyncClient* _client = nullptr;
     SerialForwarder* _forwarder = nullptr;
     SerialCommandHandler* _cmdHandler = nullptr;
+    WiFiManager* _wifiManager = nullptr;
     SemaphoreHandle_t _clientMutex = nullptr;
     portMUX_TYPE _mux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -49,14 +52,13 @@ private:
 
     std::atomic<bool> _closeRequested{false};
     std::atomic<bool> _inCommand{false};
-    bool _lastCharWasCR = false;
+    std::atomic<bool> _hasWork{false};
     uint8_t _iacState = 0; // 0=normal, 1=after IAC, 2=skip option byte, 3=in SB..SE, 4=in SB after IAC
     uint8_t _sshMatchIdx = 0;
     bool _sshChecked = false;
 
-    // Live line buffer (for echo & ANSI prompt redraw)
-    char _cmdBuf[CMD_BUF_SIZE];
-    size_t _cmdLen = 0;
+    // Live line editor (for echo, CRLF/CR-NUL collapsing & ANSI prompt redraw)
+    LineEditor<CMD_BUF_SIZE> _editor;
 
     // Single pending submitted command executed safely in loop()
     char _pendingCmd[CMD_BUF_SIZE];

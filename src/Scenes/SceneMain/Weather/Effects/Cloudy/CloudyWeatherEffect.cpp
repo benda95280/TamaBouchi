@@ -1,10 +1,8 @@
 #include "CloudyWeatherEffect.h"
 #include <cmath>
 #include <algorithm>
-#include <U8g2lib.h>
 #include "System/GameContext.h"
 #include "DebugUtils.h"
-#include "SerialForwarder.h"
 #include "Renderer.h"
 #include "Scenes/SceneMain/Weather/Helpers/CloudConfig.h"
 #include "GameStats.h"
@@ -58,7 +56,7 @@ void CloudyWeatherEffect::drawBackground() {
     int screenHeight = _context.renderer->getHeight();
 
     // Calculate darkness based on time of day (synchronized with stars)
-    float timeOfDay = (float)(_context.gameStats->getActiveRuntimeMs() % GAME_DAY_DURATION_MS) / (float)GAME_DAY_DURATION_MS;
+    float timeOfDay = _context.gameStats->getTimeOfDayFraction();
     float darkness = GameMath::getNightDarknessFactor(timeOfDay);
     
     _cloudRenderer.draw(_clouds, MAX_CLOUDS, screenTopOffset, screenHeight, darkness);

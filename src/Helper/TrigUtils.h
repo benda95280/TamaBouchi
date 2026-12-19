@@ -88,9 +88,14 @@ public:
      * @brief Normalizes TWO 2D vectors simultaneously with exact FMA precision (3.4x faster)
      */
     static inline void fastNormalize2D_Dual(float& dx1, float& dy1, float& dx2, float& dy2) {
-#if defined(__XTENSA__)
+        constexpr float MIN_LEN_SQ = 0.00001f;
         float d1 = dx1 * dx1 + dy1 * dy1;
         float d2 = dx2 * dx2 + dy2 * dy2;
+        const bool valid1 = (d1 > MIN_LEN_SQ);
+        const bool valid2 = (d2 > MIN_LEN_SQ);
+        if (!valid1) d1 = 1.0f;
+        if (!valid2) d2 = 1.0f;
+#if defined(__XTENSA__)
         float y1, y2, xy1, xy2, e1, e2;
         const float half = 0.5f;
 
@@ -110,15 +115,12 @@ public:
             : "=&f"(y1), "=&f"(y2), "=&f"(xy1), "=&f"(xy2), "=&f"(e1), "=&f"(e2)
             : "f"(d1), "f"(d2), "f"(half)
         );
-
-        dx1 *= y1; dy1 *= y1;
-        dx2 *= y2; dy2 *= y2;
 #else
-        float inv1 = 1.0f / sqrtf(dx1 * dx1 + dy1 * dy1);
-        float inv2 = 1.0f / sqrtf(dx2 * dx2 + dy2 * dy2);
-        dx1 *= inv1; dy1 *= inv1;
-        dx2 *= inv2; dy2 *= inv2;
+        float y1 = 1.0f / sqrtf(d1);
+        float y2 = 1.0f / sqrtf(d2);
 #endif
+        if (valid1) { dx1 *= y1; dy1 *= y1; } else { dx1 = 0.0f; dy1 = 0.0f; }
+        if (valid2) { dx2 *= y2; dy2 *= y2; } else { dx2 = 0.0f; dy2 = 0.0f; }
     }
 
     /**
@@ -127,10 +129,19 @@ public:
     static inline void fastNormalize2D_Quad(float& x1, float& y1, float& x2, float& y2,
                                            float& x3, float& y3, float& x4, float& y4) {
 #if defined(__XTENSA__)
+        constexpr float MIN_LEN_SQ = 0.00001f;
         float d1 = x1 * x1 + y1 * y1;
         float d2 = x2 * x2 + y2 * y2;
         float d3 = x3 * x3 + y3 * y3;
         float d4 = x4 * x4 + y4 * y4;
+        const bool valid1 = (d1 > MIN_LEN_SQ);
+        const bool valid2 = (d2 > MIN_LEN_SQ);
+        const bool valid3 = (d3 > MIN_LEN_SQ);
+        const bool valid4 = (d4 > MIN_LEN_SQ);
+        if (!valid1) d1 = 1.0f;
+        if (!valid2) d2 = 1.0f;
+        if (!valid3) d3 = 1.0f;
+        if (!valid4) d4 = 1.0f;
         float inv1, inv2, inv3, inv4;
 
         asm volatile (
@@ -142,10 +153,10 @@ public:
             : "f"(d1), "f"(d2), "f"(d3), "f"(d4)
         );
 
-        x1 *= inv1; y1 *= inv1;
-        x2 *= inv2; y2 *= inv2;
-        x3 *= inv3; y3 *= inv3;
-        x4 *= inv4; y4 *= inv4;
+        if (valid1) { x1 *= inv1; y1 *= inv1; } else { x1 = 0.0f; y1 = 0.0f; }
+        if (valid2) { x2 *= inv2; y2 *= inv2; } else { x2 = 0.0f; y2 = 0.0f; }
+        if (valid3) { x3 *= inv3; y3 *= inv3; } else { x3 = 0.0f; y3 = 0.0f; }
+        if (valid4) { x4 *= inv4; y4 *= inv4; } else { x4 = 0.0f; y4 = 0.0f; }
 #else
         fastNormalize2D_Dual(x1, y1, x2, y2);
         fastNormalize2D_Dual(x3, y3, x4, y4);

@@ -1,6 +1,5 @@
 // --- START OF FILE src/character/CharacterManager.cpp ---
 #include "CharacterManager.h"
-#include "SerialForwarder.h"
 #include "../Helper/GraphicAssetTypes.h" // <<< MODIFIED: Include new path for GraphicAssetData
 #include "../DebugUtils.h"
 #include "level0/CharacterGraphics_L0.h"

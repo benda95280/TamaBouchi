@@ -6,9 +6,6 @@
 #include "GameStats.h"
 #include "../Helper/GraphicAssetTypes.h" // <<< MODIFIED: Include new path
 #include "../DebugUtils.h"
-// Forward declaration
-class SerialForwarder;
-extern SerialForwarder *forwardedSerial_ptr;
 
 // Maximum number of character levels supported
 static constexpr uint32_t MAX_CHARACTER_LEVELS = 10;

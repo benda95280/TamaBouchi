@@ -41,7 +41,11 @@ void BenchmarkScene::onSceneInit() {
         &_page25,
         &_page26,
         &_page27,
-        &_page28
+        &_page28,
+        &_page29,
+        &_page30,
+        &_page31,
+        &_page32
     };
 }
 
@@ -77,11 +81,13 @@ void BenchmarkScene::registerSceneInputs() {
 
 void BenchmarkScene::runAllBenchmarks() {
     _page22.setSerialForwarder(_gameContext ? _gameContext->serialForwarder : nullptr);
-    debugPrint(DebugFeature::SYSTEM, "\n=======================================================");
+    debugPrint(DebugFeature::SYSTEM, "=======================================================");
     debugPrintf(DebugFeature::SYSTEM, "=== FULL MASTER BENCHMARK SUITE (Pages 1 to %d) ===\r\n", TOTAL_PAGES);
 
-    for (auto* page : _pages) {
-        debugPrintf(DebugFeature::SYSTEM, "\r\n%s (FreeHeap: %lu B)\r\n",
+    for (size_t idx = 0; idx < _pages.size(); ++idx) {
+        IBenchmarkPage* page = _pages[idx];
+        debugPrintf(DebugFeature::SYSTEM, "=== [%02u/%02d] %s (FreeHeap: %lu B) ===\r\n",
+                    static_cast<unsigned>(idx + 1), TOTAL_PAGES,
                     page->getConsoleHeader(),
                     static_cast<unsigned long>(ESP.getFreeHeap()));
         page->run(_testData);
@@ -89,7 +95,7 @@ void BenchmarkScene::runAllBenchmarks() {
         const BenchResult* res = page->getResults();
         size_t count = page->getResultCount();
         for (size_t i = 0; i < count; ++i) {
-            debugPrintf(DebugFeature::SYSTEM, "  %-15s: %5lu us | %5.1f cyc/op | %4.1fx\r\n",
+            debugPrintf(DebugFeature::SYSTEM, "  %-15s: %6lu us | %8.1f cyc/op | %5.1fx\r\n",
                         res[i].name,
                         static_cast<unsigned long>(res[i].totalUs),
                         static_cast<double>(res[i].avgCycles),
@@ -98,7 +104,7 @@ void BenchmarkScene::runAllBenchmarks() {
         delay(2); // Yield to IDLE1 between benchmark pages so task_wdt never trips
     }
 
-    debugPrint(DebugFeature::SYSTEM, "=======================================================\n");
+    debugPrint(DebugFeature::SYSTEM, "=======================================================");
 }
 
 void BenchmarkScene::onSceneDraw(Renderer& renderer) {

@@ -100,7 +100,7 @@ private:
     void updateBondingTimingGame(unsigned long deltaTime);
     void startBondingTimingGame(int idx1, int idx2);
     void attemptBond(bool success, int idx1, int idx2);
-    void updateDifficultyAndCheckPhase();
+    void updateDifficultyAndCheckPhase(bool refreshCounts = true);
     void drawBondingPhase(Renderer& renderer); void drawSpecializationPhase(Renderer& renderer);
     void drawHazards(Renderer& renderer); void drawBondingTimingGame(Renderer& renderer);
     void completeStage(); void triggerAbsorbEffect(float x, float y, int size);

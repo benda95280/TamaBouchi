@@ -4,11 +4,9 @@
 #include "InputManager.h"
 #include "Renderer.h"
 #include "GameStats.h"
-#include "SerialForwarder.h"
 #include "Localization.h"
 #include "GlobalMappings.h"
 #include <cmath>
-#include <vector>
 #include <limits>
 #include "../../Helper/EffectsManager.h"
 #include "../../ParticleSystem.h"
@@ -60,11 +58,9 @@ void _3JourneyWithinScene::registerSceneInputs()
         if (_currentPhase != JourneyPhase::AT_GATE_QTE) this->handleButton3(millis());
         else this->handleQTEInput(QTEButton::OK); };
 
-    registerDualEvents(EDGE_Button::LEFT, EDGE_Button::UP, {EDGE_Event::PRESS, EDGE_Event::CLICK}, btn1Action, DLG_KEY_UP);
-    registerDualEvents(EDGE_Button::RIGHT, EDGE_Button::DOWN, {EDGE_Event::PRESS, EDGE_Event::CLICK}, btn2Action, DLG_KEY_DOWN);
-    for (auto evt : {EDGE_Event::PRESS, EDGE_Event::CLICK}) {
-        registerInput(EDGE_Button::OK, evt, btn3Action, DLG_KEY_OK);
-    }
+    registerDualInput(EDGE_Button::LEFT, EDGE_Button::UP, EDGE_Event::CLICK, btn1Action, DLG_KEY_UP);
+    registerDualInput(EDGE_Button::RIGHT, EDGE_Button::DOWN, EDGE_Event::CLICK, btn2Action, DLG_KEY_DOWN);
+    registerInput(EDGE_Button::OK, EDGE_Event::CLICK, btn3Action, DLG_KEY_OK);
     registerCancelLongPress();
 }
 void _3JourneyWithinScene::onSceneEnter()
@@ -85,8 +81,8 @@ void _3JourneyWithinScene::onSceneEnter()
     _journeyProgress = 0.0f;
     _currentPhase = JourneyPhase::CALM_FLOW;
     _phaseTransitionGraceTime = 0;
-    _noiseOffsetX = (float)random(0, 20000) / 100.0f;
-    _noiseOffsetY = (float)random(0, 20000) / 100.0f;
+    _noiseOffsetX = _gameContext->rng.nextFloat(0.0f, 200.0f);
+    _noiseOffsetY = _gameContext->rng.nextFloat(0.0f, 200.0f);
     _backgroundScrollX = 0.0f;
     _backgroundScrollY = 0.0f;
     _lastUpdateTime = millis();
@@ -154,10 +150,11 @@ void _3JourneyWithinScene::onSceneExit()
 void _3JourneyWithinScene::onSceneUpdate(unsigned long deltaTime)
 {
     unsigned long currentTime = millis();
-    float dt = (currentTime - _lastUpdateTime) / 1000.0f;
-    if (dt <= 0.001f)
-        dt = 0.016f;
+    float dt = (deltaTime > 0) ? std::min(static_cast<float>(deltaTime) * 0.001f, 0.1f) : 0.016f;
     _lastUpdateTime = currentTime;
+
+    if (getDialogBox())
+        getDialogBox()->update(currentTime);
 
     if (!_instructionsShown)
         return;
@@ -345,7 +342,7 @@ void _3JourneyWithinScene::checkZoneTransition() {
             }
             for (int i = 0; i < numParticles; ++i)
             {
-                float angle = random(0, 360) * (PI_F / 180.0f);
+                float angle = static_cast<float>(_gameContext->rng.next(360u)) * DEG_TO_RAD_F;
                 getParticleSystem()->spawnParticle(_playerX, _playerY, TrigUtils::fastCos(angle) * speed, TrigUtils::fastSin(angle) * speed, lifetime, pChar, pFont);
             }
         }
@@ -372,14 +369,14 @@ void _3JourneyWithinScene::applyCurrentForce(unsigned long currentTime, float fo
 
 void _3JourneyWithinScene::updateCurrentRiding(unsigned long currentTime, float /*dt*/) {
     applyCurrentForce(currentTime, CALM_FORCE_MAGNITUDE, 0.5f, 0.002f);
-    if (getParticleSystem() && random(100) < 5)
+    if (getParticleSystem() && _gameContext->rng.next(100u) < 5u)
     {
         getParticleSystem()->spawnParticle(_playerX, _playerY, -_playerVX * 0.1f, -_playerVY * 0.1f, 300, '.', FONT_SMALL);
     }
 }
 void _3JourneyWithinScene::updateThicketNavigation(unsigned long currentTime, float dt)
 {
-    if (getParticleSystem() && random(100) < 8)
+    if (getParticleSystem() && _gameContext->rng.next(100u) < 8u)
     {
         getParticleSystem()->spawnParticle(_playerX, _playerY, -_playerVX * 0.2f, -_playerVY * 0.2f, 200, 'o', FONT_SMALL, DrawMode::XOR);
     }
@@ -404,23 +401,24 @@ void _3JourneyWithinScene::triggerGate(int gateIndex, unsigned long currentTime)
     if (getParticleSystem() && _gameContext && _gameContext->renderer)
     {
         Renderer &r = *_gameContext->renderer;
+        FastRNG& rng = _gameContext->rng;
         for (int i = 0; i < 20; ++i)
         {
-            getParticleSystem()->spawnParticle(r.getWidth() * 0.75f + random(-5, 6), random(0, r.getHeight()),
-                                           ((float)random(-5, 6)) / 10.f, ((float)random(-15, 16)) / 10.f,
+            getParticleSystem()->spawnParticle(r.getWidth() * 0.75f + rng.next(-5, 6), rng.next(0, r.getHeight()),
+                                           rng.nextFloat(-0.5f, 0.5f), rng.nextFloat(-1.5f, 1.5f),
                                            500, ':', FONT_MEDIUM);
         }
     }
-    if (getDialogBox())
+    if (getDialogBox() && getDialogBox()->isActive())
     {
-        getDialogBox()->showTemporary(loc(StringKey::PREQUEL_STAGE3_QTE_PROMPT), QTE_STEP_TIME_LIMIT_MS * QTE_SEQUENCE_LENGTH + 500);
+        getDialogBox()->close();
     }
 }
 void _3JourneyWithinScene::generateQTESequence()
 {
     for (int i = 0; i < QTE_SEQUENCE_LENGTH; ++i)
     {
-        int r = random(3);
+        int r = _gameContext->rng.next(3);
         if (r == 0)
             _qteSequence[i] = QTEButton::LEFT;
         else if (r == 1)
@@ -441,9 +439,10 @@ void _3JourneyWithinScene::failGateQTE()
         getEffectsManager()->triggerScreenShake(3, 300);
     if (getParticleSystem())
     {
+        FastRNG& rng = _gameContext->rng;
         for (int i = 0; i < 15; ++i)
         {
-            getParticleSystem()->spawnParticle(_playerX, _playerY, ((float)random(-15, 16)) / 10.f, ((float)random(-15, 16)) / 10.f, 600, 'x', FONT_MEDIUM, DrawMode::XOR);
+            getParticleSystem()->spawnParticle(_playerX, _playerY, rng.nextFloat(-1.5f, 1.5f), rng.nextFloat(-1.5f, 1.5f), 600, 'x', FONT_MEDIUM, DrawMode::XOR);
         }
     }
 }
@@ -493,7 +492,7 @@ void _3JourneyWithinScene::handleQTEInput(QTEButton pressedButton)
                 for (int i = 0; i < 25; ++i)
                 {
                     float angle = (float)i / 25.f * TWO_PI_F;
-                    getParticleSystem()->spawnParticle(r.getWidth() * 0.75f, _playerY + random(-10, 11),
+                    getParticleSystem()->spawnParticle(r.getWidth() * 0.75f, _playerY + _gameContext->rng.next(-10, 11),
                                                    TrigUtils::fastCos(angle) * 1.5f, TrigUtils::fastSin(angle) * 1.5f, 600, '*', FONT_MEDIUM);
                 }
             }
@@ -547,46 +546,69 @@ void _3JourneyWithinScene::onSceneDraw(Renderer &renderer)
 void _3JourneyWithinScene::drawBackgroundAndZones(Renderer &renderer, int rOffsetX, int rOffsetY) {
     if (!_gameContext || !_gameContext->display) return;
     U8G2 *u8g2 = _gameContext->display;
-    float scrollFactor = 0.05f;
-    uint8_t physicalWidth = u8g2->getDisplayWidth();
-    uint8_t physicalHeight = u8g2->getDisplayHeight();
-    unsigned long currentTime = millis();
+    const float scrollFactor = 0.05f;
+    const int physicalWidth = u8g2->getDisplayWidth();
+    const int physicalHeight = u8g2->getDisplayHeight();
+    const unsigned long currentTime = _gameContext->currentTime;
 
-    int shiftX_zone = (int)((_noiseOffsetX - _backgroundScrollX * scrollFactor) / 4.0f);
-    int shiftY_zone = (int)((_noiseOffsetY - _backgroundScrollY * scrollFactor) / 4.0f);
+    const int shiftX_zone = static_cast<int>((_noiseOffsetX - _backgroundScrollX * scrollFactor) * 0.25f);
+    const int shiftY_zone = static_cast<int>((_noiseOffsetY - _backgroundScrollY * scrollFactor) * 0.25f);
+    // Exact integer equivalents of currentTime * 0.005f / 4.0f and * 0.002f / 4.0f (no 24-bit float drift)
+    const int timeShiftRapid = static_cast<int>(currentTime / 800UL);
+    const int timeShiftCalm  = static_cast<int>(currentTime / 2000UL);
 
-    // FIX: Match resolution step to the Cache Scaling (4)
-    for (int y_base = 0; y_base < renderer.getHeight(); y_base += 4) {
-        for (int x_base = 0; x_base < renderer.getWidth(); x_base += 4) {
-            int finalDrawX = rOffsetX + x_base;
-            int finalDrawY = rOffsetY + y_base;
-            if (finalDrawX + 2 < 0 || finalDrawX >= physicalWidth || finalDrawY + 2 < 0 || finalDrawY >= physicalHeight) continue;
-            
-            float zoneVal = ((float)_zoneCache.get((x_base / 4) + shiftX_zone, (y_base / 4) + shiftY_zone) / 127.5f) - 1.0f;
+    // Precomputed raw uint8_t thresholds (eliminates per-cell float division by 127.5f)
+    static constexpr uint8_t kThicketThreshB = static_cast<uint8_t>((THICKET_NOISE_THRESHOLD + 1.0f) * 127.5f);
+    static constexpr uint8_t kRapidThreshB   = static_cast<uint8_t>((RAPID_NOISE_THRESHOLD + 1.0f) * 127.5f);
+    static constexpr uint8_t kThicketHiB     = static_cast<uint8_t>((0.65f + 1.0f) * 127.5f);
+    static constexpr uint8_t kThicketLoB     = static_cast<uint8_t>((-0.65f + 1.0f) * 127.5f);
+    static constexpr uint8_t kCurrHiB        = static_cast<uint8_t>((0.55f + 1.0f) * 127.5f);
+    static constexpr uint8_t kCurrLoB        = static_cast<uint8_t>((-0.55f + 1.0f) * 127.5f);
 
-            if (zoneVal < THICKET_NOISE_THRESHOLD) {
-                float thicketVal = ((float)_thicketCache.get((x_base / 4) + shiftX_zone, (y_base / 4) + shiftY_zone) / 127.5f) - 1.0f;
-                if (thicketVal > 0.65f) u8g2->drawPixel(finalDrawX, finalDrawY);
-                else if (thicketVal < -0.65f) u8g2->drawPixel(finalDrawX + 1, finalDrawY + 1);
-            }
-            else if (zoneVal > RAPID_NOISE_THRESHOLD) {
-                int timeShift = (int)(currentTime * 0.005f / 4.0f);
-                float currentAngle = ((float)_currentCache.get((x_base / 4) + shiftX_zone + timeShift, (y_base / 4) + shiftY_zone) / 127.5f - 1.0f) * TWO_PI_F;
+    FastDraw::init(u8g2);
+    const bool hasFastBuf = (FastDraw::getBuffer() != nullptr);
+    const int fbW = FastDraw::getWidth();
+    const int fbH = FastDraw::getHeight();
+    auto plotPx = [&](int px, int py) {
+        if (hasFastBuf && px >= 0 && px < fbW && py >= 0 && py < fbH) {
+            uint8_t mask = 0;
+            uint8_t* row = FastDraw::getRowPtrAndMask(py, mask);
+            row[(fbW - 1) - px] |= mask;
+        }
+    };
 
-                if (random(100) < 15) {
-                    int len = random(3, 7);
-                    int x2 = finalDrawX + (int)(TrigUtils::fastCos(currentAngle) * len);
-                    int y2 = finalDrawY + (int)(TrigUtils::fastSin(currentAngle) * len);
-                    if (Geometry::clipLine(finalDrawX, finalDrawY, x2, y2, 0, 0, renderer.getWidth() - 1, renderer.getHeight() - 1)) {
-                        u8g2->drawLine(finalDrawX, finalDrawY, x2, y2);
+    const int rW = renderer.getWidth();
+    const int rH = renderer.getHeight();
+    for (int y_base = 0; y_base < rH; y_base += 4) {
+        const int finalDrawY = rOffsetY + y_base;
+        if (finalDrawY + 2 < 0 || finalDrawY >= physicalHeight) continue;
+        const int cellY = (y_base >> 2) + shiftY_zone;
+
+        for (int x_base = 0; x_base < rW; x_base += 4) {
+            const int finalDrawX = rOffsetX + x_base;
+            if (finalDrawX + 2 < 0 || finalDrawX >= physicalWidth) continue;
+            const int cellX = (x_base >> 2) + shiftX_zone;
+
+            const uint8_t zoneB = _zoneCache.get(cellX, cellY);
+            if (zoneB < kThicketThreshB) {
+                const uint8_t thicketB = _thicketCache.get(cellX, cellY);
+                if (thicketB > kThicketHiB) plotPx(finalDrawX, finalDrawY);
+                else if (thicketB < kThicketLoB) plotPx(finalDrawX + 1, finalDrawY + 1);
+            } else if (zoneB > kRapidThreshB) {
+                if (FastDraw::spatialDither1024(finalDrawX, finalDrawY, 153u)) {
+                    const float currentAngle = (static_cast<float>(_currentCache.get(cellX + timeShiftRapid, cellY)) * (1.0f / 127.5f) - 1.0f) * TWO_PI_F;
+                    const int len = 3 + static_cast<int>(_gameContext->rng.next(4u));
+                    int x1 = finalDrawX, y1 = finalDrawY;
+                    int x2 = finalDrawX + static_cast<int>(TrigUtils::fastCos(currentAngle) * len);
+                    int y2 = finalDrawY + static_cast<int>(TrigUtils::fastSin(currentAngle) * len);
+                    if (Geometry::clipLine(x1, y1, x2, y2, 0, 0, physicalWidth - 1, physicalHeight - 1)) {
+                        u8g2->drawLine(x1, y1, x2, y2);
                     }
                 }
             } else {
-                int timeShift = (int)(currentTime * 0.002f / 4.0f);
-                float currentVal = ((float)_currentCache.get((x_base / 4) + shiftX_zone + timeShift, (y_base / 4) + shiftY_zone) / 127.5f) - 1.0f;
-
-                if (currentVal > 0.55f) u8g2->drawPixel(finalDrawX, finalDrawY);
-                else if (currentVal < -0.55f && random(100) < 5) u8g2->drawPixel(finalDrawX, finalDrawY);
+                const uint8_t currentB = _currentCache.get(cellX + timeShiftCalm, cellY);
+                if (currentB > kCurrHiB) plotPx(finalDrawX, finalDrawY);
+                else if (currentB < kCurrLoB && FastDraw::spatialDither1024(finalDrawX, finalDrawY, 51u)) plotPx(finalDrawX, finalDrawY);
             }
         }
     }
@@ -616,14 +638,14 @@ void _3JourneyWithinScene::drawPlayer(Renderer &renderer, int rOffsetX, int rOff
         int lineEndX = drawX + static_cast<int>(roundf(TrigUtils::fastCos(_playerAngle) * (PLAYER_RADIUS + 2)));
         int lineEndY = drawY + static_cast<int>(roundf(TrigUtils::fastSin(_playerAngle) * (PLAYER_RADIUS + 2)));
         int cx1 = drawX, cy1 = drawY, cx2 = lineEndX, cy2 = lineEndY;
-        if (Geometry::clipLine(cx1, cy1, cx2, cy2, 0, 0, renderer.getWidth() - 1, renderer.getHeight() - 1)) {
+        if (Geometry::clipLine(cx1, cy1, cx2, cy2, 0, 0, physicalWidth - 1, physicalHeight - 1)) {
             u8g2->drawLine(cx1, cy1, cx2, cy2);
         }
     }
     if (_isBoosting)
     {
-        u8g2->drawCircle(drawX, drawY, PLAYER_RADIUS + 2 + random(0, 2));
-        if (getParticleSystem() && random(100) < 80)
+        u8g2->drawCircle(drawX, drawY, PLAYER_RADIUS + 2 + _gameContext->rng.next(2));
+        if (getParticleSystem() && _gameContext->rng.next(100u) < 80u)
         {
             getParticleSystem()->spawnParticle(_playerX, _playerY, -_playerVX * 0.7f, -_playerVY * 0.7f, 250, '*', FONT_MEDIUM, DrawMode::XOR);
         }
@@ -727,6 +749,11 @@ void _3JourneyWithinScene::drawQTEUI(Renderer &renderer)
     u8g2->drawRFrame(renderer.getXOffset() + (renderer.getWidth() - timeBarWidth) / 2, uiY + 12, timeBarWidth, 5, 1);
     if (timeBarFill > 0)
         u8g2->drawRBox(renderer.getXOffset() + (renderer.getWidth() - timeBarWidth) / 2 + 1, uiY + 13, timeBarFill, 3, 0);
+    const char *prompt = loc(StringKey::PREQUEL_STAGE3_QTE_PROMPT);
+    u8g2->setFont(FONT_SMALL);
+    int promptW = u8g2->getStrWidth(prompt);
+    u8g2->drawStr(renderer.getXOffset() + (renderer.getWidth() - promptW) / 2, uiY + 19, prompt);
+    u8g2->setFont(FONT_MEDIUM);
 }
 
 void _3JourneyWithinScene::completeStage()
@@ -750,8 +777,8 @@ void _3JourneyWithinScene::handleButton1(unsigned long currentTime)
         _playerY += TrigUtils::fastSin(_playerAngle) * THICKET_MOVE_SPEED;
         break;
     case JourneyPhase::RAPID_CURRENT:
-        _playerVX -= _playerVX * RAPID_RESIST_FORCE * 1.5f;
-        _playerVY -= _playerVY * RAPID_RESIST_FORCE * 1.5f;
+        _playerVX *= 0.75f;
+        _playerVY *= 0.75f;
         break;
     default:
         break;
@@ -772,8 +799,8 @@ void _3JourneyWithinScene::handleButton2(unsigned long currentTime)
         _playerY -= TrigUtils::fastSin(_playerAngle) * THICKET_MOVE_SPEED * 0.6f;
         break;
     case JourneyPhase::RAPID_CURRENT:
-        _playerVX += (_playerVX > 0 ? -1 : 1) * RAPID_RESIST_FORCE * 0.75f;
-        _playerVY += (_playerVY > 0 ? -1 : 1) * RAPID_RESIST_FORCE * 0.75f;
+        _playerVX += (_playerVX > 0.0f ? -1.0f : 1.0f) * RAPID_RESIST_FORCE * 5.0f;
+        _playerVY += (_playerVY > 0.0f ? -1.0f : 1.0f) * RAPID_RESIST_FORCE * 5.0f;
         break;
     default:
         break;
@@ -782,6 +809,14 @@ void _3JourneyWithinScene::handleButton2(unsigned long currentTime)
 void _3JourneyWithinScene::handleButton3(unsigned long currentTime)
 {
     if (!_instructionsShown) return; // ADD THIS
+    if (_currentPhase == JourneyPhase::THICKET)
+    {
+        _playerAngle += (THICKET_ROTATE_SPEED_DEG * 10.0f) * DEG_TO_RAD_F;
+        _playerAngle = normalizeAngleLocal_S3(_playerAngle);
+        _playerX += TrigUtils::fastCos(_playerAngle) * BOOST_NUDGE_THICKET;
+        _playerY += TrigUtils::fastSin(_playerAngle) * BOOST_NUDGE_THICKET;
+        return;
+    }
     if (_isBoosting || currentTime < _boostCooldownTime)
         return;
     _isBoosting = true;
@@ -789,11 +824,12 @@ void _3JourneyWithinScene::handleButton3(unsigned long currentTime)
     _boostCooldownTime = _boostEndTime + BOOST_COOLDOWN_MS;
     if (getParticleSystem())
     {
+        FastRNG& rng = _gameContext->rng;
         for (int i = 0; i < 10; ++i)
         {
             getParticleSystem()->spawnParticle(_playerX, _playerY,
-                               ((float)random(-10, 11)) / 20.f - _playerVX * 0.5f,
-                               ((float)random(-10, 11)) / 20.f - _playerVY * 0.5f,
+                               rng.nextFloat(-0.5f, 0.5f) - _playerVX * 0.5f,
+                               rng.nextFloat(-0.5f, 0.5f) - _playerVY * 0.5f,
                                250, '+', FONT_MEDIUM, DrawMode::Solid);
         }
     }
@@ -812,12 +848,6 @@ void _3JourneyWithinScene::handleButton3(unsigned long currentTime)
         _playerVY += TrigUtils::fastSin(boostAngle) * BOOST_FORCE_MAGNITUDE;
     }
     break;
-    case JourneyPhase::THICKET:
-        _playerAngle += (THICKET_ROTATE_SPEED_DEG * 10.0f) * DEG_TO_RAD_F;
-        _playerAngle = normalizeAngleLocal_S3(_playerAngle);
-        _playerX += TrigUtils::fastCos(_playerAngle) * BOOST_NUDGE_THICKET;
-        _playerY += TrigUtils::fastSin(_playerAngle) * BOOST_NUDGE_THICKET;
-        break;
     default:
         _isBoosting = false;
         break;

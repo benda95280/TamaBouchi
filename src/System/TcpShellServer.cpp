@@ -1,13 +1,15 @@
 #include "TcpShellServer.h"
 #include <ESPAsyncWebServer.h>
-#include <cctype>
 #include <cstdio>
 #include <cstring>
+#include "GlobalMappings.h"
 #include "SerialForwarder.h"
 #include "SerialCommandHandler.h"
+#include "WiFiManager.h"
 
 namespace {
-    constexpr const char PROMPT_STR[] = "Tama> ";
+    constexpr const char* PROMPT_STR = TAMA_SHELL_PROMPT;
+    constexpr size_t PROMPT_STR_LEN = sizeof(TAMA_SHELL_PROMPT) - 1;
     constexpr const char ANSI_CLEAR_LINE[] = "\r\x1b[2K";
     constexpr const char MSG_WAIT[] = "[TcpShell] Waiting for approval on web page (30s)...\r\n";
     constexpr const char MSG_APPROVED[] = "\r\n[TcpShell] Approved.\r\n";
@@ -34,7 +36,6 @@ namespace {
 }
 
 TcpShellServer::TcpShellServer() {
-    _cmdBuf[0] = '\0';
     _pendingCmd[0] = '\0';
     _clientMutex = xSemaphoreCreateRecursiveMutex();
 }
@@ -58,9 +59,10 @@ TcpShellServer::~TcpShellServer() {
     }
 }
 
-void TcpShellServer::begin(AsyncWebServer* httpServer, SerialForwarder* forwarder, SerialCommandHandler* cmdHandler) {
+void TcpShellServer::begin(AsyncWebServer* httpServer, SerialForwarder* forwarder, SerialCommandHandler* cmdHandler, WiFiManager* wifiManager) {
     _forwarder = forwarder;
     _cmdHandler = cmdHandler;
+    _wifiManager = wifiManager;
 
     if (_forwarder) {
         _forwarder->setSecondarySink(&TcpShellServer::onForwarderOutput, this);
@@ -95,7 +97,10 @@ void TcpShellServer::begin(AsyncWebServer* httpServer, SerialForwarder* forwarde
         });
 
         httpServer->on("/tcp_action", HTTP_POST, [this](AsyncWebServerRequest* request) {
-            const AsyncWebParameter* opParam = request->getParam("op", false);
+            if (_wifiManager && !_wifiManager->ensureOTAAuthorized(request)) {
+                return;
+            }
+            const AsyncWebParameter* opParam = request->getParam("op", true);
             if (!opParam) {
                 request->send(400, "text/plain", "Missing op");
                 return;
@@ -105,10 +110,11 @@ void TcpShellServer::begin(AsyncWebServer* httpServer, SerialForwarder* forwarde
                 portENTER_CRITICAL(&_mux);
                 if (_state == State::PENDING && !_closeRequested.load(std::memory_order_acquire)) {
                     _state = State::APPROVED;
+                    _hasWork.store(true, std::memory_order_release);
                     _txAtLineStart = true;
                     _txLogOpen = false;
                     txPushCStrLocked(MSG_APPROVED);
-                    txPushLocked(PROMPT_STR, sizeof(PROMPT_STR) - 1);
+                    txPushLocked(PROMPT_STR, PROMPT_STR_LEN);
                     _txAtLineStart = false;
                 }
                 portEXIT_CRITICAL(&_mux);
@@ -119,6 +125,7 @@ void TcpShellServer::begin(AsyncWebServer* httpServer, SerialForwarder* forwarde
                     const char* msg = (op == "deny") ? MSG_DENIED : MSG_KILLED;
                     txPushCStrLocked(msg);
                     _closeRequested.store(true, std::memory_order_release);
+                    _hasWork.store(true, std::memory_order_release);
                 }
                 portEXIT_CRITICAL(&_mux);
                 request->send(200, "text/plain", "OK");
@@ -133,13 +140,17 @@ void TcpShellServer::begin(AsyncWebServer* httpServer, SerialForwarder* forwarde
 }
 
 void TcpShellServer::txPushLocked(const char* data, size_t len) {
+    static_assert((TX_BUF_SIZE & (TX_BUF_SIZE - 1)) == 0, "TX_BUF_SIZE must be a power of 2");
     for (size_t i = 0; i < len; ++i) {
-        size_t next = (_txHead + 1) % TX_BUF_SIZE;
+        size_t next = (_txHead + 1) & (TX_BUF_SIZE - 1);
         if (next == _txTail) {
             break; // Ring full: drop newest bytes rather than blocking or allocating
         }
         _txBuf[_txHead] = data[i];
         _txHead = next;
+    }
+    if (len > 0) {
+        _hasWork.store(true, std::memory_order_release);
     }
 }
 
@@ -170,9 +181,9 @@ void TcpShellServer::queueOutput(const uint8_t* data, size_t len) {
     if (endedWithNewline) {
         _txLogOpen = false;
         if (promptOn) {
-            txPushLocked(PROMPT_STR, sizeof(PROMPT_STR) - 1);
-            if (_cmdLen > 0) {
-                txPushLocked(_cmdBuf, _cmdLen);
+            txPushLocked(PROMPT_STR, PROMPT_STR_LEN);
+            if (!_editor.empty()) {
+                txPushLocked(_editor.data(), _editor.length());
             }
             _txAtLineStart = false;
         }
@@ -193,15 +204,13 @@ void TcpShellServer::queueRaw(const char* data, size_t len) {
 
 void TcpShellServer::resetSessionLocked() {
     _state = State::IDLE;
-    _cmdLen = 0;
-    _cmdBuf[0] = '\0';
+    _editor.reset();
     _pendingCmdReady = false;
     _pendingCmd[0] = '\0';
     _txHead = 0;
     _txTail = 0;
     _txAtLineStart = true;
     _txLogOpen = false;
-    _lastCharWasCR = false;
     _iacState = 0;
     _sshMatchIdx = 0;
     _sshChecked = false;
@@ -266,6 +275,7 @@ void TcpShellServer::handleRxBytes(const uint8_t* data, size_t len) {
                         txPushLocked(SSH_BANNER, sizeof(SSH_BANNER) - 1);
                         txPushLocked(reinterpret_cast<const char*>(SSH_DISCONNECT_PKT), sizeof(SSH_DISCONNECT_PKT));
                         _closeRequested.store(true, std::memory_order_release);
+                    _hasWork.store(true, std::memory_order_release);
                     }
                     portEXIT_CRITICAL(&_mux);
                     return;
@@ -279,75 +289,69 @@ void TcpShellServer::handleRxBytes(const uint8_t* data, size_t len) {
         if (curState != State::APPROVED) continue;
 
         char c = static_cast<char>(b);
-        // Handle Telnet CR-LF and CR-NUL sequences
-        if (_lastCharWasCR && (c == '\n' || c == '\0')) {
-            _lastCharWasCR = false;
-            continue;
-        }
-        _lastCharWasCR = (c == '\r');
-
-        if (c == '\r' || c == '\n') {
-            flushEcho();
-            portENTER_CRITICAL(&_mux);
-            txPushLocked("\r\n", 2);
-            _txAtLineStart = true;
-            _txLogOpen = false;
-            if (_cmdLen > 0 && !_pendingCmdReady) {
-                memcpy(_pendingCmd, _cmdBuf, _cmdLen);
-                _pendingCmd[_cmdLen] = '\0';
-                _pendingCmdReady = true;
-                _cmdLen = 0;
-                _cmdBuf[0] = '\0';
-            } else if (_cmdLen == 0 && !_pendingCmdReady) {
-                txPushLocked(PROMPT_STR, sizeof(PROMPT_STR) - 1);
-                _txAtLineStart = false;
+        portENTER_CRITICAL(&_mux);
+        LineEditor<CMD_BUF_SIZE>::Event ev = _editor.feedChar(c, true);
+        if (ev == LineEditor<CMD_BUF_SIZE>::Event::SUBMIT) {
+            if (echoLen > 0) {
+                portEXIT_CRITICAL(&_mux);
+                flushEcho();
+                portENTER_CRITICAL(&_mux);
             }
-            portEXIT_CRITICAL(&_mux);
-        } else if (b == '\b' || b == 127) {
-            flushEcho();
-            bool deleted = false;
-            portENTER_CRITICAL(&_mux);
-            if (_cmdLen > 0) {
-                _cmdLen--;
-                _cmdBuf[_cmdLen] = '\0';
-                txPushLocked("\b \b", 3);
-                _txAtLineStart = false;
-                deleted = true;
-            }
-            portEXIT_CRITICAL(&_mux);
-            (void)deleted;
-        } else if (isprint(static_cast<unsigned char>(c))) {
-            bool added = false;
-            portENTER_CRITICAL(&_mux);
-            if (_cmdLen < CMD_BUF_SIZE - 1) {
-                _cmdBuf[_cmdLen++] = c;
-                _cmdBuf[_cmdLen] = '\0';
-                added = true;
-            }
-            portEXIT_CRITICAL(&_mux);
-            if (added) {
-                echoBuf[echoLen++] = c;
-                if (echoLen == sizeof(echoBuf)) {
-                    flushEcho();
+            if (_state == State::APPROVED) {
+                txPushLocked("\r\n", 2);
+                _txAtLineStart = true;
+                _txLogOpen = false;
+                if (!_editor.empty() && !_pendingCmdReady) {
+                    _editor.takeLine(_pendingCmd, sizeof(_pendingCmd));
+                    _pendingCmdReady = true;
+                    _hasWork.store(true, std::memory_order_release);
+                } else if (_editor.empty() && !_pendingCmdReady) {
+                    txPushLocked(PROMPT_STR, PROMPT_STR_LEN);
+                    _txAtLineStart = false;
                 }
             }
+            portEXIT_CRITICAL(&_mux);
+        } else if (ev == LineEditor<CMD_BUF_SIZE>::Event::BACKSPACE) {
+            if (echoLen > 0) {
+                portEXIT_CRITICAL(&_mux);
+                flushEcho();
+                portENTER_CRITICAL(&_mux);
+            }
+            if (_state == State::APPROVED) {
+                txPushLocked("\b \b", 3);
+                _txAtLineStart = false;
+            }
+            portEXIT_CRITICAL(&_mux);
+        } else if (ev == LineEditor<CMD_BUF_SIZE>::Event::APPENDED) {
+            portEXIT_CRITICAL(&_mux);
+            echoBuf[echoLen++] = c;
+            if (echoLen == sizeof(echoBuf)) {
+                flushEcho();
+            }
+        } else {
+            portEXIT_CRITICAL(&_mux);
         }
     }
     flushEcho();
 }
 
 void TcpShellServer::update() {
-    // Fast path when idle (no mutex taken)
+    // True lock-free fast path when completely idle
+    if (!_hasWork.load(std::memory_order_acquire)) {
+        return;
+    }
     portENTER_CRITICAL(&_mux);
     State st = _state;
     unsigned long connectMs = _connectTimeMs;
     bool hasTx = (_txHead != _txTail);
     bool hasCmd = _pendingCmdReady;
-    portEXIT_CRITICAL(&_mux);
-
-    if (st == State::IDLE && !hasTx && !hasCmd) {
+    bool closeReq = _closeRequested.load(std::memory_order_acquire);
+    if (st == State::IDLE && !hasTx && !hasCmd && !closeReq) {
+        _hasWork.store(false, std::memory_order_release);
+        portEXIT_CRITICAL(&_mux);
         return;
     }
+    portEXIT_CRITICAL(&_mux);
 
     // 1. Pending approval timeout
     if (st == State::PENDING && (millis() - connectMs >= APPROVAL_TIMEOUT_MS)) {
@@ -382,9 +386,9 @@ void TcpShellServer::update() {
                 if (!_txAtLineStart) {
                     txPushLocked("\r\n", 2);
                 }
-                txPushLocked(PROMPT_STR, sizeof(PROMPT_STR) - 1);
-                if (_cmdLen > 0) {
-                    txPushLocked(_cmdBuf, _cmdLen);
+                txPushLocked(PROMPT_STR, PROMPT_STR_LEN);
+                if (!_editor.empty()) {
+                    txPushLocked(_editor.data(), _editor.length());
                 }
                 _txAtLineStart = false;
                 hasTx = true;
@@ -410,7 +414,7 @@ void TcpShellServer::update() {
             portENTER_CRITICAL(&_mux);
             while (_txTail != _txHead && toSend < limit) {
                 outChunk[toSend++] = _txBuf[_txTail];
-                _txTail = (_txTail + 1) % TX_BUF_SIZE;
+                _txTail = (_txTail + 1) & (TX_BUF_SIZE - 1);
             }
             portEXIT_CRITICAL(&_mux);
 
@@ -465,6 +469,7 @@ void TcpShellServer::onNewClient(void* arg, AsyncClient* client) {
     self->_clientIp[2] = rip[2];
     self->_clientIp[3] = rip[3];
     self->_state = State::PENDING;
+    self->_hasWork.store(true, std::memory_order_release);
     self->_connectTimeMs = millis();
     self->txPushCStrLocked(MSG_WAIT);
     portEXIT_CRITICAL(&self->_mux);

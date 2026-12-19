@@ -51,8 +51,12 @@ inline bool setDebugFlag(const char* feature, bool value) {
     return feature ? setDebugFlag(std::string_view(feature), value) : false;
 }
 void printDebugConfig(Print& p);
+size_t getDebugFeatureCount();
+const char* getDebugFeatureName(size_t index);
 
 // Unconditional logging for system errors (outputs to WebSerial and Hardware Serial)
 void logSystemError(const char* severity, DebugFeature feature, const char* message, const char* file, int line);
+// Mutex-protected follow-up action message (falls back to Serial before SerialForwarder is initialized)
+void logSystemErrorAction(const char* message);
 
 #endif

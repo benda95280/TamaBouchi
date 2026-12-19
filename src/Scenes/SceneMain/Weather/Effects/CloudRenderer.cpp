@@ -5,7 +5,6 @@
 #include <algorithm>
 #include "Renderer.h"
 #include "Helper/FastDraw.h"
-#include "Helper/DrawColorGuard.h"
 #include "Helper/CircleLUT.h"
 
 CloudRenderer::CloudRenderer() : _renderer(nullptr), _display(nullptr), _rng(nullptr) {}
@@ -52,20 +51,15 @@ void CloudRenderer::generateCloud(Cloud& cloud, int screenW, int cloudMinY, int 
                                    float minCircleRadiusVariationFactor, float maxCircleRadiusVariationFactor,
                                    int cloudSpeedMinTenths, int cloudSpeedMaxTenths,
                                    int cloudVerticalOffset, float minCircleRadius) {
-    if (_rng) {
-        cloud.x = (float)_rng->next(0, screenW);
-        cloud.y = (float)_rng->next(cloudMinY, cloudMaxY + 1);
-        cloud.speed = (float)_rng->next(cloudSpeedMinTenths, cloudSpeedMaxTenths + 1) / 10.0f;
-    } else {
-        cloud.x = (float)random(0, screenW);
-        cloud.y = (float)random(cloudMinY, cloudMaxY + 1);
-        cloud.speed = (float)random(cloudSpeedMinTenths, cloudSpeedMaxTenths + 1) / 10.0f;
-    }
+    FastRNG& rng = _rng ? *_rng : FastRNG::fallback();
+    cloud.x = (float)rng.next(0, screenW);
+    cloud.y = (float)rng.next(cloudMinY, cloudMaxY + 1);
+    cloud.speed = (float)rng.next(cloudSpeedMinTenths, cloudSpeedMaxTenths + 1) / 10.0f;
     cloud.circleCount = 0;
 
-    int numCircles = _rng ? _rng->next(minCirclesPerCloud, maxCirclesPerCloud + 1) : random(minCirclesPerCloud, maxCirclesPerCloud + 1);
+    int numCircles = rng.next(minCirclesPerCloud, maxCirclesPerCloud + 1);
     numCircles = std::min(numCircles, static_cast<int>(MAX_CIRCLES_PER_CLOUD));
-    float baseRadius = minBaseCloudRadius + (_rng ? _rng->nextFloat() : (float)random(0, 101) / 100.0f) * (maxBaseCloudRadius - minBaseCloudRadius);
+    float baseRadius = minBaseCloudRadius + rng.nextFloat() * (maxBaseCloudRadius - minBaseCloudRadius);
 
     float cloudMinRelX = 0.0f, cloudMaxRelX = 0.0f;
     bool firstCircle = true;
@@ -76,17 +70,10 @@ void CloudRenderer::generateCloud(Cloud& cloud, int screenW, int cloudMinY, int 
         float offsetYAbove = baseRadius * maxCircleOffsetYAbove;
         float offsetYBelow = baseRadius * maxCircleOffsetYBelow;
 
-        if (_rng) {
-            circle.relativeX = _rng->nextFloat(-offsetX, offsetX);
-            circle.relativeY = _rng->nextFloat(-offsetYAbove, offsetYBelow);
-            float radiusVariation = _rng->nextFloat(minCircleRadiusVariationFactor, maxCircleRadiusVariationFactor);
-            circle.radius = std::max(minCircleRadius, baseRadius * radiusVariation);
-        } else {
-            circle.relativeX = (float)random(-(int)offsetX, (int)offsetX + 1);
-            circle.relativeY = (float)random(-(int)offsetYAbove, (int)offsetYBelow + 1);
-            float radiusVariation = minCircleRadiusVariationFactor + (float)random(0, (int)((maxCircleRadiusVariationFactor - minCircleRadiusVariationFactor) * 100) + 1) / 100.0f;
-            circle.radius = std::max(minCircleRadius, baseRadius * radiusVariation);
-        }
+        circle.relativeX = rng.nextFloat(-offsetX, offsetX);
+        circle.relativeY = rng.nextFloat(-offsetYAbove, offsetYBelow);
+        float radiusVariation = rng.nextFloat(minCircleRadiusVariationFactor, maxCircleRadiusVariationFactor);
+        circle.radius = std::max(minCircleRadius, baseRadius * radiusVariation);
         
         if (cloud.circleCount < MAX_CIRCLES_PER_CLOUD) {
             cloud.circles[cloud.circleCount++] = circle;
@@ -123,25 +110,15 @@ void CloudRenderer::update(unsigned long currentTime, Cloud* clouds, int maxClou
             float cloudActualLeftEdge = clouds[i].x + clouds[i].minRelativeX;
 
             if (cloudActualLeftEdge > screenW + cloudWrapBuffer) {
-                if (_rng) {
-                    clouds[i].x = -(clouds[i].maxRelativeX + (float)_rng->next(5, cloudWrapBuffer * 2));
-                    clouds[i].y = (float)_rng->next(cloudMinY, cloudMaxY + 1);
-                    clouds[i].speed = (float)_rng->next(cloudSpeedMinTenths, cloudSpeedMaxTenths + 1) / 10.0f;
-                } else {
-                    clouds[i].x = -(clouds[i].maxRelativeX + random(5, cloudWrapBuffer * 2));
-                    clouds[i].y = (float)random(cloudMinY, cloudMaxY + 1);
-                    clouds[i].speed = (float)random(cloudSpeedMinTenths, cloudSpeedMaxTenths + 1) / 10.0f;
-                }
+                FastRNG& rng = _rng ? *_rng : FastRNG::fallback();
+                clouds[i].x = -(clouds[i].maxRelativeX + (float)rng.next(5, cloudWrapBuffer * 2));
+                clouds[i].y = (float)rng.next(cloudMinY, cloudMaxY + 1);
+                clouds[i].speed = (float)rng.next(cloudSpeedMinTenths, cloudSpeedMaxTenths + 1) / 10.0f;
             } else if (clouds[i].x + clouds[i].maxRelativeX < -cloudWrapBuffer) {
-                if (_rng) {
-                    clouds[i].x = screenW - clouds[i].minRelativeX + (float)_rng->next(5, cloudWrapBuffer * 2);
-                    clouds[i].y = (float)_rng->next(cloudMinY, cloudMaxY + 1);
-                    clouds[i].speed = (float)_rng->next(cloudSpeedMinTenths, cloudSpeedMaxTenths + 1) / 10.0f;
-                } else {
-                    clouds[i].x = screenW - clouds[i].minRelativeX + random(5, cloudWrapBuffer * 2);
-                    clouds[i].y = (float)random(cloudMinY, cloudMaxY + 1);
-                    clouds[i].speed = (float)random(cloudSpeedMinTenths, cloudSpeedMaxTenths + 1) / 10.0f;
-                }
+                FastRNG& rng = _rng ? *_rng : FastRNG::fallback();
+                clouds[i].x = screenW - clouds[i].minRelativeX + (float)rng.next(5, cloudWrapBuffer * 2);
+                clouds[i].y = (float)rng.next(cloudMinY, cloudMaxY + 1);
+                clouds[i].speed = (float)rng.next(cloudSpeedMinTenths, cloudSpeedMaxTenths + 1) / 10.0f;
             }
         }
     }

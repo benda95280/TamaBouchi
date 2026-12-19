@@ -4,12 +4,10 @@
 #include "Renderer.h"     
 #include "SceneManager.h" 
 #include "Pipe.h" 
-#include <vector>
 #include <memory> 
 #include <algorithm> 
 #include <limits>    
 #include "GameStats.h" 
-#include "SerialForwarder.h" 
 #include "FlappyTuckGraphics.h" 
 #include "FlyingEnemy.h"
 #include "../../../DebugUtils.h"
@@ -34,6 +32,7 @@ FlappyTuckScene::FlappyTuckScene() : gameIsOver(false), _sessionCoins(0), _highS
 }
 
 void FlappyTuckScene::endGame() {
+    if (gameIsOver) return;
     gameIsOver = true;
     if (_gameContext && _gameContext->gameStats) {
         _gameContext->gameStats->FlappyTuckCoins += _sessionCoins;
@@ -42,7 +41,8 @@ void FlappyTuckScene::endGame() {
             _highScore = pipePassed;
         }
         _gameContext->gameStats->save();
-        _sessionCoins = 0;
+        // Keep _sessionCoins intact so drawGameOverScreen() shows the run's earned coins;
+        // resetGame() clears it on restart.
     }
 }
 
@@ -64,7 +64,7 @@ int FlappyTuckScene::getMaxPipeSpacing() {
 float FlappyTuckScene::getGravityForLevel() {
     float base = INITIAL_GRAVITY + (currentLevel / 9.0f) * 0.020f; 
     float range = 0.015f + (currentLevel / 5.0f) * 0.005f; 
-    float calculatedGravity = random(0, (int)(range * 1000)) / 1000.0f + base;
+    float calculatedGravity = _gameContext->rng.nextFloat(0.0f, range) + base;
     calculatedGravity = std::max(0.15f, std::min(0.30f, calculatedGravity)); 
     return calculatedGravity;
 }
@@ -74,7 +74,8 @@ void FlappyTuckScene::configurePipe(Pipe& pipe) {
     movingPipeChance = std::min(movingPipeChance, MOVING_PIPE_MAX_CHANCE_PERCENT);
     movingPipeChance = std::max(0, movingPipeChance); 
 
-    if (currentLevel >= LEVEL_START_MOVING_PIPES && random(100) < movingPipeChance) { 
+    FastRNG& rng = _gameContext->rng;
+    if (currentLevel >= LEVEL_START_MOVING_PIPES && static_cast<int>(rng.next(100u)) < movingPipeChance) { 
         float verticalSpeed = MOVING_PIPE_BASE_SPEED + ((currentLevel - LEVEL_START_MOVING_PIPES) / MOVING_PIPE_SPEED_SCALAR_PER_LEVEL_DIVISOR) * MOVING_PIPE_SPEED_INCREMENT_AMOUNT;
         verticalSpeed = std::min(verticalSpeed, MOVING_PIPE_MAX_SPEED);                
         verticalSpeed = std::max(0.005f, verticalSpeed); 
@@ -92,10 +93,10 @@ void FlappyTuckScene::configurePipe(Pipe& pipe) {
         pipe.setMoving(true, verticalSpeed, minY, maxY);
     }
 
-    if (currentLevel >= LEVEL_START_GAP_CHANGING_PIPES && random(100) < 8 + currentLevel * 2.0f) { 
-        float gapChangeSpeedAbs = 0.005f + (currentLevel / 28.0f) * 0.01f; 
-        gapChangeSpeedAbs = std::min(gapChangeSpeedAbs, 0.03f); 
-        float gapChangeSpeed = (random(0,2) == 0 ? -1 : 1) * gapChangeSpeedAbs;
+    if (currentLevel >= LEVEL_START_GAP_CHANGING_PIPES && static_cast<float>(rng.next(100u)) < 8.0f + currentLevel * 2.0f) {
+        float gapChangeSpeedAbs = 0.005f + (currentLevel / 28.0f) * 0.01f;
+        gapChangeSpeedAbs = std::min(gapChangeSpeedAbs, 0.03f);
+        float gapChangeSpeed = (rng.next(2u) == 0 ? -1.0f : 1.0f) * gapChangeSpeedAbs;
         
         int currentPipeGap = pipe.getGapHeight(); 
         int changeAmount = 2 + currentLevel / 4; 
@@ -104,14 +105,14 @@ void FlappyTuckScene::configurePipe(Pipe& pipe) {
         pipe.setGapChanging(true, gapChangeSpeed, targetGap);
     }
 
-    if (currentLevel >= LEVEL_START_FRAGILE_PIPES && random(100) < 6 + currentLevel * 1.2f) { 
+    if (currentLevel >= LEVEL_START_FRAGILE_PIPES && static_cast<float>(rng.next(100u)) < 6.0f + currentLevel * 1.2f) {
         pipe.setFragile(true);
     }
 
-    if (currentLevel >= LEVEL_START_PIPE_HAZARDS && random(100) < 8 + currentLevel * 1.5f) { 
-        bool topHazard = random(0,2) == 0;
-        bool bottomHazard = random(0,2) == 0;
-        if (!topHazard && !bottomHazard && random(0,3)==0) topHazard = true; 
+    if (currentLevel >= LEVEL_START_PIPE_HAZARDS && static_cast<float>(rng.next(100u)) < 8.0f + currentLevel * 1.5f) {
+        bool topHazard = rng.next(2u) == 0;
+        bool bottomHazard = rng.next(2u) == 0;
+        if (!topHazard && !bottomHazard && rng.next(3u) == 0) topHazard = true; 
         if (topHazard || bottomHazard) pipe.setHazards(topHazard, bottomHazard, 3);
     }
 }
@@ -122,7 +123,7 @@ void FlappyTuckScene::addPipeObject(int xPos) {
 
     int pipeWidth = getPipeWidth();
     int pipeGap = getPipeGap();
-    int pipeGapY = random(TOP_BOTTOM_PADDING, SCREEN_HEIGHT - pipeGap - TOP_BOTTOM_PADDING);
+    int pipeGapY = _gameContext->rng.next(TOP_BOTTOM_PADDING, SCREEN_HEIGHT - pipeGap - TOP_BOTTOM_PADDING);
 
     pipes[slot].spawn(xPos, SCREEN_HEIGHT, pipeGapY, pipeWidth, pipeGap);
     configurePipe(pipes[slot]);
@@ -146,8 +147,8 @@ void FlappyTuckScene::ensureObjectDensity() {
     if (maxSpacing <= minSpacing) maxSpacing = minSpacing + 5; 
 
     if (!anyPipes || rightmostX < SCREEN_WIDTH - minSpacing) {
-        int randomSpacing = random(minSpacing, maxSpacing + 1);
-        int nextPipeX = !anyPipes ? SCREEN_WIDTH + random(0,10) : rightmostX + randomSpacing; 
+        int randomSpacing = _gameContext->rng.next(minSpacing, maxSpacing + 1);
+        int nextPipeX = !anyPipes ? SCREEN_WIDTH + static_cast<int>(_gameContext->rng.next(10u)) : rightmostX + randomSpacing; 
         addPipeObject(nextPipeX);
     }
 }
@@ -299,11 +300,12 @@ void FlappyTuckScene::resetGame() {
 
     unsigned long currentTime = millis();
     _lastCoinSpawnTime = currentTime;
-    _nextCoinSpawnInterval = random(MIN_COIN_SPAWN_INTERVAL_MS, MAX_COIN_SPAWN_INTERVAL_MS + 1);
-    _lastPowerUpSpawnTime = currentTime + 5000; 
-    _nextPowerUpSpawnInterval = random(MIN_POWERUP_SPAWN_INTERVAL_MS, MAX_POWERUP_SPAWN_INTERVAL_MS + 1);
-    _lastEnemySpawnTime = currentTime + 2000; 
-    _nextEnemySpawnInterval = random(MIN_ENEMY_SPAWN_INTERVAL_MS, MAX_ENEMY_SPAWN_INTERVAL_MS + 1);
+    FastRNG& rng = _gameContext->rng;
+    _nextCoinSpawnInterval = rng.next(static_cast<int32_t>(MIN_COIN_SPAWN_INTERVAL_MS), static_cast<int32_t>(MAX_COIN_SPAWN_INTERVAL_MS) + 1);
+    _lastPowerUpSpawnTime = currentTime + 5000;
+    _nextPowerUpSpawnInterval = rng.next(static_cast<int32_t>(MIN_POWERUP_SPAWN_INTERVAL_MS), static_cast<int32_t>(MAX_POWERUP_SPAWN_INTERVAL_MS) + 1);
+    _lastEnemySpawnTime = currentTime + 2000;
+    _nextEnemySpawnInterval = rng.next(static_cast<int32_t>(MIN_ENEMY_SPAWN_INTERVAL_MS), static_cast<int32_t>(MAX_ENEMY_SPAWN_INTERVAL_MS) + 1);
 }
 
 void FlappyTuckScene::updateLevel() {
@@ -342,14 +344,14 @@ void FlappyTuckScene::onGameResumedFromFatiguePause() {
 void FlappyTuckScene::spawnCoin() {
     int slot = getInactiveSlot(collectibleActive);
     if (slot != -1) {
-        float coinX = _gameContext->renderer->getWidth() + random(2, 6);
+        float coinX = _gameContext->renderer->getWidth() + _gameContext->rng.next(2, 6);
         float coinY;
         int typicalGapHeight = getPipeGap();
         const GraphicAssetData* coinAsset = FlappyTuckGraphics::getCoinAsset();
         int minCoinY = TOP_BOTTOM_PADDING + coinAsset->height;
         int maxCoinY = SCREEN_HEIGHT - TOP_BOTTOM_PADDING - coinAsset->height - typicalGapHeight;
         if (maxCoinY <= minCoinY) maxCoinY = minCoinY + 5;
-        coinY = random(minCoinY, maxCoinY + 1) + typicalGapHeight / 2.0f - coinAsset->height / 2.0f;
+        coinY = _gameContext->rng.next(minCoinY, maxCoinY + 1) + typicalGapHeight / 2.0f - coinAsset->height / 2.0f;
         coinY = std::max((float)TOP_BOTTOM_PADDING, std::min((float)SCREEN_HEIGHT - TOP_BOTTOM_PADDING - coinAsset->height, coinY));
 
         // Reuse pre-allocated instance
@@ -364,7 +366,7 @@ void FlappyTuckScene::spawnPowerUp() {
 
     int slot = getInactiveSlot(collectibleActive);
     if (slot != -1) {
-        float x = _gameContext->renderer->getWidth() + random(10, 30);
+        float x = _gameContext->renderer->getWidth() + _gameContext->rng.next(10, 30);
         const GraphicAssetData* ghostAsset = FlappyTuckGraphics::getPowerUpGhostAsset();
         float y = _gameContext->rng.next(TOP_BOTTOM_PADDING + ghostAsset->height, SCREEN_HEIGHT - TOP_BOTTOM_PADDING - ghostAsset->height * 2);
         CollectibleType type = (_gameContext->rng.next(0,2) == 0) ? CollectibleType::POWERUP_GHOST : CollectibleType::POWERUP_SLOWMO;
@@ -422,9 +424,9 @@ void FlappyTuckScene::spawnFlyingEnemy() {
 
     int slot = getInactiveSlot(enemyActive);
     if (slot != -1) {
-        float x = _gameContext->renderer->getWidth() + random(5, 15);
+        float x = _gameContext->renderer->getWidth() + _gameContext->rng.next(5, 15);
         const GraphicAssetData* enemyAsset = FlappyTuckGraphics::getEnemyBirdAsset();
-        float y = random(TOP_BOTTOM_PADDING + enemyAsset->height, SCREEN_HEIGHT - TOP_BOTTOM_PADDING - enemyAsset->height * 2);
+        float y = _gameContext->rng.next(TOP_BOTTOM_PADDING + enemyAsset->height, SCREEN_HEIGHT - TOP_BOTTOM_PADDING - enemyAsset->height * 2);
         float speedX = - ( (float)_gameContext->rng.next(6,12) / 10.0f ) - (currentLevel / 10.0f * 0.2f);
         speedX = std::max(-1.8f, speedX);
 
@@ -460,29 +462,30 @@ void FlappyTuckScene::checkEnemyCollisions(const Geometry::Rect& birdRect) {
 }
 
 void FlappyTuckScene::manageObjectSpawning(unsigned long currentTime) {
+    FastRNG& rng = _gameContext->rng;
     if (currentLevel >= LEVEL_START_COINS && currentTime >= _lastCoinSpawnTime + _nextCoinSpawnInterval) {
         int spawnChance = std::max(25, 75 - (currentLevel * 2)); // Increased base chance, minimum 25%
-        if (random(100) < spawnChance) { 
+        if (static_cast<int>(rng.next(100u)) < spawnChance) {
             spawnCoin();
         }
         _lastCoinSpawnTime = currentTime;
-        long minCoinSpan = std::max(500L, (long)MIN_COIN_SPAWN_INTERVAL_MS - (long)(currentLevel * 50));
-        long maxCoinSpan = std::max(minCoinSpan + 1L, (long)MAX_COIN_SPAWN_INTERVAL_MS - (long)(currentLevel * 100));
-        _nextCoinSpawnInterval = random(minCoinSpan, maxCoinSpan + 1);
+        int32_t minCoinSpan = std::max<int32_t>(500, static_cast<int32_t>(MIN_COIN_SPAWN_INTERVAL_MS) - (currentLevel * 50));
+        int32_t maxCoinSpan = std::max<int32_t>(minCoinSpan + 1, static_cast<int32_t>(MAX_COIN_SPAWN_INTERVAL_MS) - (currentLevel * 100));
+        _nextCoinSpawnInterval = rng.next(minCoinSpan, maxCoinSpan + 1);
     }
     if (currentLevel >= LEVEL_START_POWERUPS && currentTime >= _lastPowerUpSpawnTime + _nextPowerUpSpawnInterval) {
-        if (random(100) < 10 + currentLevel) { spawnPowerUp(); }
+        if (static_cast<int>(rng.next(100u)) < 10 + currentLevel) { spawnPowerUp(); }
         _lastPowerUpSpawnTime = currentTime;
-        long minPwSpan = std::max(4000L, (long)MIN_POWERUP_SPAWN_INTERVAL_MS - (long)(currentLevel * 200));
-        long maxPwSpan = std::max(minPwSpan + 1L, (long)MAX_POWERUP_SPAWN_INTERVAL_MS - (long)(currentLevel * 300));
-        _nextPowerUpSpawnInterval = random(minPwSpan, maxPwSpan + 1);
+        int32_t minPwSpan = std::max<int32_t>(4000, static_cast<int32_t>(MIN_POWERUP_SPAWN_INTERVAL_MS) - (currentLevel * 200));
+        int32_t maxPwSpan = std::max<int32_t>(minPwSpan + 1, static_cast<int32_t>(MAX_POWERUP_SPAWN_INTERVAL_MS) - (currentLevel * 300));
+        _nextPowerUpSpawnInterval = rng.next(minPwSpan, maxPwSpan + 1);
     }
-    if (currentLevel >= LEVEL_START_FLYING_ENEMIES && currentTime >= _lastEnemySpawnTime + _nextEnemySpawnInterval) { 
-        if (random(100) < 15 + (currentLevel * 2.5f)) { spawnFlyingEnemy(); }
+    if (currentLevel >= LEVEL_START_FLYING_ENEMIES && currentTime >= _lastEnemySpawnTime + _nextEnemySpawnInterval) {
+        if (static_cast<float>(rng.next(100u)) < 15.0f + (currentLevel * 2.5f)) { spawnFlyingEnemy(); }
         _lastEnemySpawnTime = currentTime;
-        long minEnemySpan = std::max(2000L, (long)MIN_ENEMY_SPAWN_INTERVAL_MS - (long)(currentLevel * 150));
-        long maxEnemySpan = std::max(minEnemySpan + 1L, (long)MAX_ENEMY_SPAWN_INTERVAL_MS - (long)(currentLevel * 250));
-        _nextEnemySpawnInterval = random(minEnemySpan, maxEnemySpan + 1);
+        int32_t minEnemySpan = std::max<int32_t>(2000, static_cast<int32_t>(MIN_ENEMY_SPAWN_INTERVAL_MS) - (currentLevel * 150));
+        int32_t maxEnemySpan = std::max<int32_t>(minEnemySpan + 1, static_cast<int32_t>(MAX_ENEMY_SPAWN_INTERVAL_MS) - (currentLevel * 250));
+        _nextEnemySpawnInterval = rng.next(minEnemySpan, maxEnemySpan + 1);
     }
 }
 void FlappyTuckScene::drawUI(Renderer& renderer) { 

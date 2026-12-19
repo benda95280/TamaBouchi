@@ -4,19 +4,7 @@
 #include <stdio.h>
 #include <cstring>
 #include <charconv>
-
-static const char DIGITS_LUT[200] = {
-    '0','0','0','1','0','2','0','3','0','4','0','5','0','6','0','7','0','8','0','9',
-    '1','0','1','1','1','2','1','3','1','4','1','5','1','6','1','7','1','8','1','9',
-    '2','0','2','1','2','2','2','3','2','4','2','5','2','6','2','7','2','8','2','9',
-    '3','0','3','1','3','2','3','3','3','4','3','5','3','6','3','7','3','8','3','9',
-    '4','0','4','1','4','2','4','3','4','4','4','5','4','6','4','7','4','8','4','9',
-    '5','0','5','1','5','2','5','3','5','4','5','5','5','6','5','7','5','8','5','9',
-    '6','0','6','1','6','2','6','3','6','4','6','5','6','6','6','7','6','8','6','9',
-    '7','0','7','1','7','2','7','3','7','4','7','5','7','6','7','7','7','8','7','9',
-    '8','0','8','1','8','2','8','3','8','4','8','5','8','6','8','7','8','8','8','9',
-    '9','0','9','1','9','2','9','3','9','4','9','5','9','6','9','7','9','8','9','9'
-};
+#include "../../../Helper/FastItoa.h"
 
 size_t BenchPage13_FastItoa::format_snprintf(char* dst, uint32_t val) {
     return snprintf(dst, 16, "%u", (unsigned int)val);
@@ -36,24 +24,7 @@ size_t BenchPage13_FastItoa::format_itoa_std(char* dst, uint32_t val) {
 }
 
 size_t BenchPage13_FastItoa::format_itoa_LUT2(char* dst, uint32_t val) {
-    char temp[12];
-    int pos = 11;
-    while (val >= 100) {
-        uint32_t rem = val % 100;
-        val /= 100;
-        temp[pos--] = DIGITS_LUT[rem * 2 + 1];
-        temp[pos--] = DIGITS_LUT[rem * 2];
-    }
-    if (val < 10) {
-        temp[pos--] = static_cast<char>('0' + val);
-    } else {
-        temp[pos--] = DIGITS_LUT[val * 2 + 1];
-        temp[pos--] = DIGITS_LUT[val * 2];
-    }
-    size_t len = 11 - pos;
-    memcpy(dst, &temp[pos + 1], len);
-    dst[len] = '\0';
-    return len;
+    return FastItoa::u32(dst, val);
 }
 
 size_t BenchPage13_FastItoa::format_to_chars(char* dst, uint32_t val) {

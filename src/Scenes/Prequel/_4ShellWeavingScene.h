@@ -4,8 +4,8 @@
  * recreate the specific target pattern displayed at the top of the screen.
  * 
  * Controls:
- * - LEFT / RIGHT: Move the collector tray at the bottom of the screen.
- * - OK: No active function (Watch the sky and catch the letters!)
+ * - LEFT / RIGHT: Move the collector tray (tap or hold).
+ * - OK: Catch the falling fragment when it aligns with the collector tray.
  * 
  * Rule: You must catch the exact fragment (A, B, or C) required by the 
  * *currently highlighted* empty slot in the pattern. Catching the wrong 
@@ -17,7 +17,6 @@
 
 #include "PrequelSceneBase.h"
 #include <memory>
-#include <vector>
 #include "../../Helper/EffectsManager.h"
 
 // Forward Declarations
@@ -61,11 +60,20 @@ private:
     unsigned long _nextFragmentSpawnInterval = 2000;
 
     int _collectorX = 0;
-    const int COLLECTOR_Y_OFFSET = 5;
-    const int COLLECTOR_WIDTH = 10;
-    const int COLLECTOR_HEIGHT = 5;
-    const int COLLECTOR_SPEED = 8;
-    const int COLLECTION_RADIUS = 8;
+    float _holdMoveAccum = 0.0f;
+    bool _movingLeft = false;
+    bool _movingRight = false;
+    static constexpr int COLLECTOR_Y_OFFSET = 5;
+    static constexpr int COLLECTOR_WIDTH = 10;
+    static constexpr int COLLECTOR_HEIGHT = 5;
+    static constexpr int COLLECTOR_SPEED = 8;
+    static constexpr int COLLECTOR_HOLD_SPEED = 3;
+    static constexpr int COLLECTION_WINDOW_TOP = 12;
+    static constexpr int COLLECTION_WINDOW_BOTTOM = 4;
+    static constexpr float FRAGMENT_GLYPH_HALF_WIDTH = 2.5f;
+    static constexpr float COLLECTION_X_MARGIN = 3.0f;
+    static constexpr float FRAG_FALL_BASE_SPEED = 0.7f;
+    static constexpr float FRAG_FALL_EXTRA_SPEED = 0.5f;
 
     static const int PATTERN_LENGTH = 3;
     ShellFragmentType _targetPattern[PATTERN_LENGTH];
@@ -79,12 +87,15 @@ private:
     const unsigned long WEAVE_SUCCESS_DISPLAY_MS = 1000;
 
     void onButtonLeftPress();
+    void onButtonLeftRelease();
     void onButtonRightPress();
+    void onButtonRightRelease();
     void onButtonOkClick();
+    void moveCollector(int deltaX);
 
     void completeStage();
     void spawnFragment();
-    void updateFragments(unsigned long currentTime);
+    void updateFragments(unsigned long currentTime, float dtFactor);
     void checkCollection();
     void setupNewPattern();
     void resetSlots();

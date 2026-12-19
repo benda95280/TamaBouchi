@@ -2,7 +2,6 @@
 #define BIRD_MANAGER_H
 
 #include <Arduino.h>
-#include <vector>
 #include "Renderer.h" // Adjusted path
 #include "DebugUtils.h"   // Using debug system instead of SerialForwarder
 #include "Helper/FastRNG.h"
@@ -12,6 +11,8 @@ class U8G2;
 
 class BirdManager {
 public:
+    static constexpr int MAX_BIRDS = 5;
+
     BirdManager();
     BirdManager(Renderer& renderer); 
     ~BirdManager() = default;
@@ -47,7 +48,6 @@ private:
     FastRNG* _rng = nullptr;
     // Removed SerialForwarder logger - using debug system instead
 
-    static const int MAX_BIRDS = 5;
     Bird _birds[MAX_BIRDS];
     bool _isActive = false;
     float _currentWindFactor = 0.0f;

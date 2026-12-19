@@ -6,7 +6,7 @@
 class BenchPage18_WeatherRender : public IBenchmarkPage {
 public:
     const char* getTitle() const override { return "P19: WEATHER"; }
-    const char* getConsoleHeader() const override { return "=== PAGE 19: AURORA, FOG & RAINBOW RENDER ==="; }
+    const char* getConsoleHeader() const override { return "AURORA, FOG & RAINBOW RENDER"; }
 
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }

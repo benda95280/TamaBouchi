@@ -89,6 +89,9 @@ struct __attribute__((packed)) SaveBlob {
 };
 static_assert(std::is_trivially_copyable_v<SaveBlob>, "SaveBlob must remain trivially copyable for NVS serialization");
 
+class CharacterManager;
+class FastRNG;
+
 struct GameStats {
     // --- Global Maximum Constants (SSOT) ---
     static const uint8_t STAT_MAX_GENERAL = 100;
@@ -147,6 +150,7 @@ private:
     void checkAndApplyConsequences();
     void setClampedStat(uint8_t& field, uint8_t value);
     void applyStatResidue(uint8_t& field, float& residue);
+    void applySleepProgression(int minutesForRegen, int minutesForNeeds, bool useResidues, FastRNG& rng, CharacterManager* charMgr);
     // --- End Private Helpers ---
 
 public:

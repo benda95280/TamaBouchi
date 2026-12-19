@@ -32,9 +32,8 @@ private:
     uint32_t _lastShootingStarDay = 0xFFFFFFFF;
     bool _shootingStarFiredToday = false;
 
-    static const unsigned long ONE_MINUTE_MILLIS = 60000UL;
-    static const unsigned long SICKNESS_CHECK_INTERVAL_MS = 10 * ONE_MINUTE_MILLIS;
-    static const unsigned long STAT_ACCUMULATION_INTERVAL_MS = 1 * ONE_MINUTE_MILLIS;
+    static constexpr unsigned long SICKNESS_CHECK_INTERVAL_MS = 10UL * ONE_MINUTE_MS;
+    static constexpr unsigned long STAT_ACCUMULATION_INTERVAL_MS = ONE_MINUTE_MS;
 
     void checkAndApplySickness();
 };

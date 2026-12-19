@@ -2,7 +2,7 @@
 #define SLEEPING_SCENE_H
 
 #include "../BaseGameScene.h"
-#include "character/CharacterManager.h" 
+#include "Character/CharacterManager.h" 
 #include "../../ParticleSystem.h"      
 
 // Forward Declarations

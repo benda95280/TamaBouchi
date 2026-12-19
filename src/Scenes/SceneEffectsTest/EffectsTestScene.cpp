@@ -182,9 +182,10 @@ void EffectsTestScene::triggerSelectedShake() {
 
     // Spawn minor burst particles at the center of the rotating octahedron
     if (getParticleSystem()) {
+        FastRNG& rng = _gameContext ? _gameContext->rng : FastRNG::fallback();
         for (int i = 0; i < 4; ++i) {
-            float vx = static_cast<float>(random(-15, 16)) / 10.0f;
-            float vy = static_cast<float>(random(-15, 16)) / 10.0f;
+            float vx = rng.nextFloat(-1.5f, 1.5f);
+            float vy = rng.nextFloat(-1.5f, 1.5f);
             getParticleSystem()->spawnParticle(100.0f, 26.0f, vx, vy, 600, '.', nullptr);
         }
     }
@@ -213,9 +214,10 @@ void EffectsTestScene::triggerComboEffect() {
 
     // Spawn massive burst particles
     if (getParticleSystem()) {
+        FastRNG& rng = _gameContext ? _gameContext->rng : FastRNG::fallback();
         for (int i = 0; i < 15; ++i) {
-            float vx = static_cast<float>(random(-25, 26)) / 10.0f;
-            float vy = static_cast<float>(random(-30, 10)) / 10.0f;
+            float vx = rng.nextFloat(-2.5f, 2.5f);
+            float vy = rng.nextFloat(-3.0f, 1.0f);
             char visual = (i % 3 == 0) ? '*' : ((i % 3 == 1) ? '+' : '.');
             getParticleSystem()->spawnParticle(64.0f, 20.0f, vx, vy, 1200, visual, nullptr);
         }

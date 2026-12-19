@@ -3,7 +3,6 @@
 #include "InputManager.h" // For registerInputCallback
 #include "Renderer.h"
 #include "GameStats.h"
-#include "SerialForwarder.h"
 #include "Localization.h"
 #include <cmath>
 #include "../../Helper/EffectsManager.h"
@@ -12,7 +11,6 @@
 #include "../../Helper/Geometry.h"
 #include "../../Helper/TrigUtils.h"
 #include "../../Helper/PhysicsUtils.h"
-#include "../../Helper/AssetDrawer.h"
 #include "../../Helper/FastDraw.h"
 #include "../../ParticleSystem.h"
 #include "../../GlobalMappings.h"
@@ -20,7 +18,7 @@
 _1AwakeningSparkScene::_1AwakeningSparkScene() {
     _pulseNoise.SetNoiseType(FastNoiseLite::NoiseType_Perlin);
     _pulseNoise.SetFrequency(0.2f);
-    _pulseNoise.SetSeed(random(0,10000));
+    _pulseNoise.SetSeed(FastRNG::fallback().next(10000u));
     debugPrint(DebugFeature::SCENES, "_1AwakeningSparkScene constructor");
 }
 
@@ -46,7 +44,7 @@ void _1AwakeningSparkScene::onSceneInit() {
 
 void _1AwakeningSparkScene::registerSceneInputs() {
     registerDualInput(EDGE_Button::LEFT, EDGE_Button::UP, EDGE_Event::PRESS, [this](){ this->onButton1Press(); }, DLG_KEY_UP);
-    registerDualInput(EDGE_Button::LEFT, EDGE_Button::UP, EDGE_Event::RELEASE, [this](){ this->onButton1Release(); });
+    registerDualInput(EDGE_Button::LEFT, EDGE_Button::UP, EDGE_Event::RELEASE, [this](){ this->onButton1Release(); }, DLG_KEY_NONE);
     registerDualInput(EDGE_Button::RIGHT, EDGE_Button::DOWN, EDGE_Event::CLICK, [this](){ this->onButton2Click(); }, DLG_KEY_DOWN);
     registerInput(EDGE_Button::OK, EDGE_Event::CLICK, [this](){ this->onButton3Click(); });
     registerCancelLongPress();
@@ -63,10 +61,11 @@ void _1AwakeningSparkScene::onSceneEnter() {
     _sparkY = r.getHeight() / 2.0f;
     _sparkEnergy = 0.0f; _isAttracting = false; _isPulsing = false;
     _sparkCoreAnimCounter = 0; _anyQuantaUnderSpark = false;
-    _noiseOffsetX = random(0, 1000) / 10.0f; _noiseOffsetY = random(0, 1000) / 10.0f;
+    _noiseOffsetX = _gameContext->rng.nextFloat(0.0f, 100.0f); _noiseOffsetY = _gameContext->rng.nextFloat(0.0f, 100.0f);
 
     for(int i=0; i < MAX_QUANTA; ++i) { _quantaPool[i].active = false; _quantaPool[i].clusterId = -1; _quantaPool[i].isClusterLead = false; }
     _potentialClusterCount = 0;
+    _overlapMask.fill(0);
     _nextClusterId = 0;
     _lastQuantaSpawnTime = millis(); for(int i=0; i<5; ++i) spawnQuanta();
     for(int i=0; i < MAX_BAD_QUANTA; ++i) { _badQuantaPool[i].active = false; }
@@ -87,12 +86,14 @@ void _1AwakeningSparkScene::onSceneExit() {
 
 void _1AwakeningSparkScene::spawnQuanta() {
     Renderer& r = *_gameContext->renderer;
+    FastRNG& rng = _gameContext->rng;
     for (int i = 0; i < MAX_QUANTA; ++i) {
         if (!_quantaPool[i].active) {
             _quantaPool[i].active = true;
-            _quantaPool[i].x = random(0, r.getWidth());
-            _quantaPool[i].y = random(0, r.getHeight());
-            _quantaPool[i].size = random(1, 3);
+            _quantaPool[i].x = static_cast<float>(rng.next(0, r.getWidth()));
+            int maxSpawnY = std::max(1, r.getHeight() - 8);
+            _quantaPool[i].y = static_cast<float>(rng.next(0, maxSpawnY));
+            _quantaPool[i].size = rng.next(1, 3);
             if (_quantaPool[i].size == 1) _quantaPool[i].actualRadius = 0.30f;
             else _quantaPool[i].actualRadius = 0.60f;
             float dx_check = _sparkX - _quantaPool[i].x;
@@ -103,30 +104,31 @@ void _1AwakeningSparkScene::spawnQuanta() {
                 _quantaPool[i].active = false; continue;
             }
             _quantaPool[i].spawnTime = millis();
-            _quantaPool[i].lastPulseTime = _quantaPool[i].spawnTime + random(0, (int)(QUANTA_PULSE_INTERVAL_MS / 2.0f));
+            _quantaPool[i].lastPulseTime = _quantaPool[i].spawnTime + rng.next(0, (int)(QUANTA_PULSE_INTERVAL_MS / 2.0f));
             _quantaPool[i].pulseIncreasing = true; _quantaPool[i].currentPulseSize = 0.0f;
             _quantaPool[i].isInvertedDraw = false; _quantaPool[i].clusterId = -1; _quantaPool[i].isClusterLead = false;
             _quantaPool[i].vx = 0; _quantaPool[i].vy = 0;
-            _quantaPool[i].nextMoveTime = _quantaPool[i].spawnTime + random(QUANTA_MIN_MOVE_INTERVAL_MS, QUANTA_MAX_MOVE_INTERVAL_MS + 1);
+            _quantaPool[i].nextMoveTime = _quantaPool[i].spawnTime + rng.next(static_cast<int32_t>(QUANTA_MIN_MOVE_INTERVAL_MS), static_cast<int32_t>(QUANTA_MAX_MOVE_INTERVAL_MS) + 1);
             break;
         }
     }
 }
 
-void _1AwakeningSparkScene::updateQuanta(unsigned long currentTime) {
+void _1AwakeningSparkScene::updateQuanta(unsigned long currentTime, float dtFactor) {
     _anyQuantaUnderSpark = false;
+    float clusterFollowAlpha = std::min(0.1f * dtFactor, 1.0f);
     for (int i = 0; i < MAX_QUANTA; ++i) {
         if (_quantaPool[i].active) {
             if (currentTime - _quantaPool[i].spawnTime > QUANTA_LIFETIME_MS) { _quantaPool[i].active = false; continue; }
             if (currentTime >= _quantaPool[i].nextMoveTime) {
-                float angle = random(0, 360) * (PI_F / 180.0f);
-                float speed = QUANTA_MAX_SPEED * (random(50, 101) / 100.0f);
+                FastRNG& rng = _gameContext->rng;
+                float angle = static_cast<float>(rng.next(360u)) * DEG_TO_RAD_F;
+                float speed = QUANTA_MAX_SPEED * rng.nextFloat(0.5f, 1.0f);
                 _quantaPool[i].vx = TrigUtils::fastCos(angle) * speed; _quantaPool[i].vy = TrigUtils::fastSin(angle) * speed;
-                _quantaPool[i].nextMoveTime = currentTime + random(QUANTA_MIN_MOVE_INTERVAL_MS, QUANTA_MAX_MOVE_INTERVAL_MS + 1);
+                _quantaPool[i].nextMoveTime = currentTime + rng.next(static_cast<int32_t>(QUANTA_MIN_MOVE_INTERVAL_MS), static_cast<int32_t>(QUANTA_MAX_MOVE_INTERVAL_MS) + 1);
             }
-            _quantaPool[i].x += _quantaPool[i].vx; _quantaPool[i].y += _quantaPool[i].vy;
             Renderer& r = *_gameContext->renderer;
-            PhysicsUtils::applyVelocityAndBounce(_quantaPool[i].x, _quantaPool[i].y, _quantaPool[i].vx, _quantaPool[i].vy, {0, 0, (float)r.getWidth(), (float)r.getHeight()}, 0.5f);
+            PhysicsUtils::applyVelocityAndBounce(_quantaPool[i].x, _quantaPool[i].y, _quantaPool[i].vx, _quantaPool[i].vy, {0, 0, (float)r.getWidth(), (float)r.getHeight()}, 0.5f, dtFactor);
             if (currentTime - _quantaPool[i].lastPulseTime > QUANTA_PULSE_INTERVAL_MS / 2) {
                 _quantaPool[i].lastPulseTime = currentTime; _quantaPool[i].pulseIncreasing = !_quantaPool[i].pulseIncreasing;
             }
@@ -136,7 +138,8 @@ void _1AwakeningSparkScene::updateQuanta(unsigned long currentTime) {
             else { _quantaPool[i].currentPulseSize = QUANTA_PULSE_MAX_ADDITIONAL_SIZE * (1.0f - pulseCycleProgress); }
             float dx_to_spark = _sparkX - _quantaPool[i].x; float dy_to_spark = _sparkY - _quantaPool[i].y;
             float dist_to_spark_sq = dx_to_spark * dx_to_spark + dy_to_spark * dy_to_spark;
-            float overlap_radius_sq = (_sparkSize + _quantaPool[i].actualRadius + 0.5f) * (_sparkSize + _quantaPool[i].actualRadius + 0.5f);
+            float sparkRadius = static_cast<float>(getCurrentSparkDisplaySize());
+            float overlap_radius_sq = (sparkRadius + _quantaPool[i].actualRadius + 0.5f) * (sparkRadius + _quantaPool[i].actualRadius + 0.5f);
             _quantaPool[i].isInvertedDraw = (dist_to_spark_sq < overlap_radius_sq);
             if(_quantaPool[i].isInvertedDraw) _anyQuantaUnderSpark = true;
             if (_isAttracting) {
@@ -145,7 +148,7 @@ void _1AwakeningSparkScene::updateQuanta(unsigned long currentTime) {
                 if (distSq_att < ATTRACT_RADIUS * ATTRACT_RADIUS && distSq_att > 0.01f) {
                     float invDist = TrigUtils::fastInvSqrt(distSq_att);
                     if (_quantaPool[i].clusterId == -1 || _quantaPool[i].isClusterLead) {
-                        float moveX = (dx_att * invDist) * ATTRACT_STRENGTH; float moveY = (dy_att * invDist) * ATTRACT_STRENGTH;
+                        float moveX = (dx_att * invDist) * ATTRACT_STRENGTH * dtFactor; float moveY = (dy_att * invDist) * ATTRACT_STRENGTH * dtFactor;
                         _quantaPool[i].x += moveX; _quantaPool[i].y += moveY;
                         if (_quantaPool[i].isClusterLead) {
                             for (int j = 0; j < MAX_QUANTA; ++j) {
@@ -162,8 +165,8 @@ void _1AwakeningSparkScene::updateQuanta(unsigned long currentTime) {
                     if (_quantaPool[j].active && _quantaPool[j].isClusterLead && _quantaPool[j].clusterId == _quantaPool[i].clusterId) {
                         float targetX = _quantaPool[j].x + _quantaPool[i].targetClusterOffsetX;
                         float targetY = _quantaPool[j].y + _quantaPool[i].targetClusterOffsetY;
-                        _quantaPool[i].x += (targetX - _quantaPool[i].x) * 0.1f;
-                        _quantaPool[i].y += (targetY - _quantaPool[i].y) * 0.1f;
+                        _quantaPool[i].x += (targetX - _quantaPool[i].x) * clusterFollowAlpha;
+                        _quantaPool[i].y += (targetY - _quantaPool[i].y) * clusterFollowAlpha;
                         break;
                     }
                 }
@@ -175,27 +178,31 @@ void _1AwakeningSparkScene::updateQuanta(unsigned long currentTime) {
 void _1AwakeningSparkScene::updateClustering(unsigned long currentTime) {
     for (int i = 0; i < MAX_QUANTA; ++i) {
         if (!_quantaPool[i].active || _quantaPool[i].clusterId != -1) continue;
+        const uint16_t rowMask = _overlapMask[i];
         for (int j = i + 1; j < MAX_QUANTA; ++j) {
             if (!_quantaPool[j].active || _quantaPool[j].clusterId != -1) continue;
+            const uint16_t bit = static_cast<uint16_t>(1u << j);
+            if ((rowMask & bit) != 0) continue; // O(1) duplicate check via bitmask
             float dx = _quantaPool[i].x - _quantaPool[j].x; float dy = _quantaPool[i].y - _quantaPool[j].y;
             float distSq = dx * dx + dy * dy; float touchRadius = _quantaPool[i].actualRadius + _quantaPool[j].actualRadius + 1.0f;
-            bool alreadyTracking = false;
-            for (uint8_t pcIdx = 0; pcIdx < _potentialClusterCount; ++pcIdx) {
-                const auto& pc = _potentialClusters[pcIdx];
-                if ((pc.q1_idx == i && pc.q2_idx == j) || (pc.q1_idx == j && pc.q2_idx == i)) { alreadyTracking = true; break; }
-            }
-            if (distSq < touchRadius * touchRadius && !alreadyTracking && _potentialClusterCount < MAX_POTENTIAL_CLUSTERS) {
+            if (distSq < touchRadius * touchRadius && _potentialClusterCount < MAX_POTENTIAL_CLUSTERS) {
                 _potentialClusters[_potentialClusterCount++] = {.q1_idx = static_cast<uint8_t>(i), .q2_idx = static_cast<uint8_t>(j), .overlapStartTime = currentTime};
+                _overlapMask[i] |= bit;
             }
         }
     }
+    auto removePair = [this](uint8_t idx) {
+        const auto& pc = _potentialClusters[idx];
+        _overlapMask[pc.q1_idx] &= static_cast<uint16_t>(~(1u << pc.q2_idx));
+        _potentialClusters[idx] = _potentialClusters[--_potentialClusterCount];
+    };
     for (uint8_t i = 0; i < _potentialClusterCount; ) {
         uint8_t q1_idx = _potentialClusters[i].q1_idx; 
         uint8_t q2_idx = _potentialClusters[i].q2_idx;
 
         if (!_quantaPool[q1_idx].active || !_quantaPool[q2_idx].active || 
             _quantaPool[q1_idx].clusterId != -1 || _quantaPool[q2_idx].clusterId != -1) {
-            _potentialClusters[i] = _potentialClusters[--_potentialClusterCount];
+            removePair(i);
             continue;
         }
 
@@ -205,7 +212,7 @@ void _1AwakeningSparkScene::updateClustering(unsigned long currentTime) {
         float touchRadius = _quantaPool[q1_idx].actualRadius + _quantaPool[q2_idx].actualRadius + 1.0f;
 
         if (distSq >= touchRadius * touchRadius) { 
-            _potentialClusters[i] = _potentialClusters[--_potentialClusterCount];
+            removePair(i);
             continue; 
         }
 
@@ -216,7 +223,7 @@ void _1AwakeningSparkScene::updateClustering(unsigned long currentTime) {
             _quantaPool[q2_idx].targetClusterOffsetY = _quantaPool[q2_idx].y - _quantaPool[q1_idx].y;
             debugPrintf(DebugFeature::SCENES, "Cluster formed (ID %d) between Quanta %u and %u\r\n", _nextClusterId, q1_idx, q2_idx);
             _nextClusterId++; 
-            _potentialClusters[i] = _potentialClusters[--_potentialClusterCount];
+            removePair(i);
         } else { 
             i++; 
         }
@@ -224,29 +231,34 @@ void _1AwakeningSparkScene::updateClustering(unsigned long currentTime) {
 }
 
 void _1AwakeningSparkScene::checkQuantaCollection() {
+    float sparkRadius = static_cast<float>(getCurrentSparkDisplaySize());
     for (int i = 0; i < MAX_QUANTA; ++i) {
         if (_quantaPool[i].active) {
             float dx = _sparkX - _quantaPool[i].x; float dy = _sparkY - _quantaPool[i].y;
-            float distSq = dx * dx + dy * dy; float collectionRadius = _sparkSize + _quantaPool[i].actualRadius + 0.5f;
+            float distSq = dx * dx + dy * dy; float collectionRadius = sparkRadius + _quantaPool[i].actualRadius + 0.5f;
             if (distSq < (collectionRadius * collectionRadius)) {
-                float energyGain = 0;
-                if(_quantaPool[i].size == 1) energyGain = ENERGY_PER_QUANTA_SIZE_1; else energyGain = ENERGY_PER_QUANTA_SIZE_2;
+                float energyGain = 0.0f;
                 float absorbX = _quantaPool[i].x; float absorbY = _quantaPool[i].y; int absorbSize = _quantaPool[i].size;
-                if (_quantaPool[i].clusterId != -1 && _quantaPool[i].isClusterLead) {
-                    int clusterMembersAbsorbed = 1; _quantaPool[i].active = false;
+                if (_quantaPool[i].clusterId != -1) {
+                    int cid = _quantaPool[i].clusterId;
+                    int clusterMembersAbsorbed = 0;
                     for (int j = 0; j < MAX_QUANTA; ++j) {
-                        if (i != j && _quantaPool[j].active && _quantaPool[j].clusterId == _quantaPool[i].clusterId) {
-                            if(_quantaPool[j].size == 1) energyGain += ENERGY_PER_QUANTA_SIZE_1; else energyGain += ENERGY_PER_QUANTA_SIZE_2;
-                             triggerAbsorbEffect(_quantaPool[j].x, _quantaPool[j].y, _quantaPool[j].size);
-                            _quantaPool[j].active = false; clusterMembersAbsorbed++;
+                        if (_quantaPool[j].active && _quantaPool[j].clusterId == cid) {
+                            energyGain += (_quantaPool[j].size == 1) ? ENERGY_PER_QUANTA_SIZE_1 : ENERGY_PER_QUANTA_SIZE_2;
+                            if (j != i) {
+                                triggerAbsorbEffect(_quantaPool[j].x, _quantaPool[j].y, _quantaPool[j].size);
+                            }
+                            _quantaPool[j].active = false;
+                            clusterMembersAbsorbed++;
                         }
                     }
-                    energyGain *= (1.0f + (clusterMembersAbsorbed -1) * CLUSTER_BONUS_MULTIPLIER); 
+                    energyGain *= (1.0f + (clusterMembersAbsorbed - 1) * CLUSTER_BONUS_MULTIPLIER);
                     debugPrintf(DebugFeature::SCENES, "Cluster (ID %d) absorbed, %d members, total energy gain: %.1f\r\n",
-                                _quantaPool[i].clusterId, clusterMembersAbsorbed, static_cast<double>(energyGain));
-
-                } else if (_quantaPool[i].clusterId != -1 && !_quantaPool[i].isClusterLead) { continue; } 
-                else { _quantaPool[i].active = false; }
+                                cid, clusterMembersAbsorbed, static_cast<double>(energyGain));
+                } else {
+                    energyGain = (_quantaPool[i].size == 1) ? ENERGY_PER_QUANTA_SIZE_1 : ENERGY_PER_QUANTA_SIZE_2;
+                    _quantaPool[i].active = false;
+                }
                 _sparkEnergy += energyGain; triggerAbsorbEffect(absorbX, absorbY, absorbSize);
                 int newDifficultyLevel = (int)(_sparkEnergy / (ENERGY_TO_COLLECT / 5.0f));
                 newDifficultyLevel = std::min(4, newDifficultyLevel);
@@ -268,6 +280,8 @@ void _1AwakeningSparkScene::checkQuantaCollection() {
 void _1AwakeningSparkScene::onSceneUpdate(unsigned long deltaTime) {
     unsigned long currentTime = millis();
 
+    if (getDialogBox()) getDialogBox()->update(currentTime);
+
     // Check if instructions are dismissed before running the game
     if (!_instructionsShown) return;
 
@@ -278,23 +292,25 @@ void _1AwakeningSparkScene::onSceneUpdate(unsigned long deltaTime) {
     int shiftY = (int)(_noiseOffsetY * 50.0f);
     _sparkIsInNebula = (_noiseCache.get((int)(_sparkX / 2.0f) + shiftX, (int)(_sparkY / 2.0f) + shiftY) > 184);
     
+    float dtFactor = (deltaTime > 0) ? std::min(static_cast<float>(deltaTime) / 33.333332f, 3.0f) : 1.0f;
     if (_sparkIsInNebula) { currentBgScrollX *= 0.4f; currentBgScrollY *= 0.4f; }
-    _noiseOffsetX += currentBgScrollX; _noiseOffsetY += currentBgScrollY;
+    _noiseOffsetX += currentBgScrollX * dtFactor; _noiseOffsetY += currentBgScrollY * dtFactor;
     Renderer& r = *_gameContext->renderer;
     
     // INCREASED SPARK SPEED (was 0.05f)
-    _sparkX += ((random(0, 101) / 100.0f) - 0.5f) * 1.5f; 
-    _sparkY += ((random(0, 101) / 100.0f) - 0.5f) * 1.5f;
+    FastRNG& rng = _gameContext->rng;
+    _sparkX += (rng.nextFloat() - 0.5f) * 1.5f * dtFactor;
+    _sparkY += (rng.nextFloat() - 0.5f) * 1.5f * dtFactor;
     
     _sparkX = std::max((float)_sparkSize, std::min((float)r.getWidth() - _sparkSize -1, _sparkX));
     _sparkY = std::max((float)_sparkSize, std::min((float)r.getHeight() - _sparkSize -1 - 8, _sparkY));
     if (currentTime - _lastQuantaSpawnTime > QUANTA_SPAWN_INTERVAL_MS) { spawnQuanta(); _lastQuantaSpawnTime = currentTime; }
-    updateQuanta(currentTime); updateClustering(currentTime); updateBadQuanta(currentTime);
+    updateQuanta(currentTime, dtFactor); updateClustering(currentTime); updateBadQuanta(currentTime, dtFactor);
     unsigned long current_min_bad_spawn = BAD_QUANTA_BASE_MIN_SPAWN_INTERVAL_MS - (_currentDifficultyLevel * 1100); 
     unsigned long current_max_bad_spawn = BAD_QUANTA_BASE_MAX_SPAWN_INTERVAL_MS - (_currentDifficultyLevel * 1800); 
     current_min_bad_spawn = std::max(2500UL, current_min_bad_spawn); 
     current_max_bad_spawn = std::max(current_min_bad_spawn + 1500UL, current_max_bad_spawn); 
-    if (currentTime - _lastBadQuantaSpawnTime > random(current_min_bad_spawn, current_max_bad_spawn + 1)) {
+    if (currentTime - _lastBadQuantaSpawnTime > static_cast<unsigned long>(rng.next(static_cast<int32_t>(current_min_bad_spawn), static_cast<int32_t>(current_max_bad_spawn) + 1))) {
         spawnBadQuanta(); _lastBadQuantaSpawnTime = currentTime;
     }
     if (_isAttracting && (currentTime - _attractStartTime > ATTRACT_MAX_DURATION_MS)) { _isAttracting = false; debugPrint(DebugFeature::SCENES, "Attract timed out (max hold duration)."); }
@@ -347,6 +363,7 @@ void _1AwakeningSparkScene::onSceneDraw(Renderer& renderer) {
                 if (displayRadius < 0.6f) u8g2->drawPixel(qx, qy); else u8g2->drawDisc(qx, qy, (int)roundf(displayRadius));
             }
             if (_quantaPool[i].clusterId != -1 && _quantaPool[i].isClusterLead) {
+                u8g2->drawCircle(qx, qy, 2);
                 for (int j = 0; j < MAX_QUANTA; ++j) {
                     if (i != j && _quantaPool[j].active && _quantaPool[j].clusterId == _quantaPool[i].clusterId) {
                         u8g2->drawLine(qx, qy, renderOffsetX + (int)_quantaPool[j].x, renderOffsetY + (int)_quantaPool[j].y);
@@ -356,14 +373,13 @@ void _1AwakeningSparkScene::onSceneDraw(Renderer& renderer) {
         }
     }
     drawBadQuanta(renderer);
-    int currentSparkDisplaySize = _sparkSize + (int)(_sparkEnergy / (ENERGY_TO_COLLECT / 2.0f));
-    currentSparkDisplaySize = std::min(currentSparkDisplaySize, 6); int finalSparkDrawRadius = currentSparkDisplaySize;
+    int finalSparkDrawRadius = getCurrentSparkDisplaySize();
     u8g2->drawDisc(renderOffsetX + (int)_sparkX, renderOffsetY + (int)_sparkY, finalSparkDrawRadius);
     if (_anyQuantaUnderSpark || _isAttracting) {
         u8g2->setDrawColor(0);
         for (int k = 0; k < 2 + (_isAttracting ? 1 : 0) ; ++k) {
-            int randXOffset = random(-finalSparkDrawRadius / 2, finalSparkDrawRadius / 2 + 1) + (_sparkCoreAnimCounter % 3 -1);
-            int randYOffset = random(-finalSparkDrawRadius / 2, finalSparkDrawRadius / 2 + 1) + ((_sparkCoreAnimCounter+1) % 3 -1);
+            int randXOffset = _gameContext->rng.next(-finalSparkDrawRadius / 2, finalSparkDrawRadius / 2 + 1) + (_sparkCoreAnimCounter % 3 -1);
+            int randYOffset = _gameContext->rng.next(-finalSparkDrawRadius / 2, finalSparkDrawRadius / 2 + 1) + ((_sparkCoreAnimCounter+1) % 3 -1);
             float distSq_spark_check = (float)randXOffset*randXOffset + (float)randYOffset*randYOffset;
             float threshold_spark_check = finalSparkDrawRadius * 0.65f;
             if (distSq_spark_check < threshold_spark_check * threshold_spark_check) {
@@ -396,7 +412,7 @@ void _1AwakeningSparkScene::onSceneDraw(Renderer& renderer) {
                     int cy1 = (int)roundf(lastY);
                     int cx2 = (int)roundf(x);
                     int cy2 = (int)roundf(y);
-                    if (Geometry::clipLine(cx1, cy1, cx2, cy2, 0, 0, renderer.getWidth() - 1, renderer.getHeight() - 1)) {
+                    if (Geometry::clipLine(cx1, cy1, cx2, cy2, 0, 0, u8g2->getDisplayWidth() - 1, u8g2->getDisplayHeight() - 1)) {
                         u8g2->drawLine(cx1, cy1, cx2, cy2); 
                     }
                 }
@@ -410,10 +426,11 @@ void _1AwakeningSparkScene::onSceneDraw(Renderer& renderer) {
 }
 
 void _1AwakeningSparkScene::applyPulseToBackground() {
-    float angle = random(0, 360) * (PI_F / 180.0f);
+    FastRNG& rng = _gameContext->rng;
+    float angle = static_cast<float>(rng.next(360u)) * DEG_TO_RAD_F;
     float currentSpeed = TrigUtils::fastSqrt(_baseBackgroundScrollSpeedX * _baseBackgroundScrollSpeedX + _baseBackgroundScrollSpeedY * _baseBackgroundScrollSpeedY);
     if (currentSpeed < 0.001f) currentSpeed = 0.0025f;
-    float speedMultiplier = random(70, 131) / 100.0f;
+    float speedMultiplier = rng.nextFloat(0.7f, 1.3f);
     _baseBackgroundScrollSpeedX = TrigUtils::fastCos(angle) * currentSpeed * speedMultiplier;
     _baseBackgroundScrollSpeedY = TrigUtils::fastSin(angle) * currentSpeed * speedMultiplier;
     _baseBackgroundScrollSpeedX = std::max(-0.008f, std::min(0.008f, _baseBackgroundScrollSpeedX));
@@ -439,31 +456,26 @@ void _1AwakeningSparkScene::onButton2Click() {
 void _1AwakeningSparkScene::onButton3Click() {
     if (!_instructionsShown) return;
 
-    if (_sparkIsInNebula) { 
-        debugPrint(DebugFeature::SCENES, "PrequelS1: Pulse disabled in nebula!"); 
-        triggerScreenShake(); 
-        if (getDialogBox()) getDialogBox()->showTemporary("Nebula blocks pulse!", 1500);
-        return; 
-    }
     if (_sparkEnergy < PULSE_ENERGY_COST) { 
         debugPrint(DebugFeature::SCENES, "PrequelS1: Not enough energy to pulse!"); 
         triggerScreenShake(); 
-        if (getDialogBox()) getDialogBox()->showTemporary("Need more energy!", 1500);
+        if (getDialogBox()) getDialogBox()->showTemporary(loc(StringKey::PREQUEL_STAGE1_LOW_ENERGY), 1500);
         return; 
     }
     
     _sparkEnergy -= PULSE_ENERGY_COST;
     debugPrintf(DebugFeature::SCENES, "PrequelS1: Button 3 (Pulse) CLICKED. Energy: %.1f (-%.1f)\r\n",
                 static_cast<double>(_sparkEnergy), static_cast<double>(PULSE_ENERGY_COST));
-    if (!_isPulsing) { _isPulsing = true; _pulseAnimStartTime = millis(); _pulseNoise.SetSeed(random(0,10000)); applyPulseToBackground(); }
+    FastRNG& rng = _gameContext->rng;
+    if (!_isPulsing) { _isPulsing = true; _pulseAnimStartTime = millis(); _pulseNoise.SetSeed(rng.next(10000u)); applyPulseToBackground(); }
     const float PULSE_PUSH_RADIUS = PULSE_MAX_RADIUS * 0.85f; const float PULSE_STRENGTH = 6.5f;
     
     int shiftX = (int)(_noiseOffsetX * 50.0f);
     int shiftY = (int)(_noiseOffsetY * 50.0f);
     uint8_t sparkNebulaVal = _noiseCache.get((int)(_sparkX / 2.0f) + shiftX, (int)(_sparkY / 2.0f) + shiftY);
     
-    if (sparkNebulaVal > 197 && random(100) < 40) {
-        int numToSpawn = random(1, 3); debugPrintf(DebugFeature::SCENES, "Pulse in nebula! Spawning %d quanta.\r\n", numToSpawn);
+    if (sparkNebulaVal > 197 && rng.next(100u) < 40u) {
+        int numToSpawn = rng.next(1, 3); debugPrintf(DebugFeature::SCENES, "Pulse in nebula! Spawning %d quanta.\r\n", numToSpawn);
         for(int n=0; n<numToSpawn; ++n) spawnQuanta();
     }
     for (int k_loop = 0; k_loop < MAX_QUANTA; ++k_loop) {
@@ -477,12 +489,12 @@ void _1AwakeningSparkScene::onButton3Click() {
                     for (int j = 0; j < MAX_QUANTA; ++j) {
                         if (_quantaPool[j].clusterId == CId) {
                             _quantaPool[j].clusterId = -1; _quantaPool[j].isClusterLead = false;
-                             _quantaPool[j].x += (dx * invDist) * (PULSE_STRENGTH * 0.6f) + random(-25,26)/10.0f;
-                             _quantaPool[j].y += (dy * invDist) * (PULSE_STRENGTH * 0.6f) + random(-25,26)/10.0f;
+                             _quantaPool[j].x += (dx * invDist) * (PULSE_STRENGTH * 0.6f) + rng.nextFloat(-2.5f, 2.5f);
+                             _quantaPool[j].y += (dy * invDist) * (PULSE_STRENGTH * 0.6f) + rng.nextFloat(-2.5f, 2.5f);
                         }
                     }
                 } else { _quantaPool[k_loop].x += (dx * invDist) * PULSE_STRENGTH; _quantaPool[k_loop].y += (dy * invDist) * PULSE_STRENGTH; }
-                _quantaPool[k_loop].x += random(-15, 16) / 10.0f; _quantaPool[k_loop].y += random(-15, 16) / 10.0f;
+                _quantaPool[k_loop].x += rng.nextFloat(-1.5f, 1.5f); _quantaPool[k_loop].y += rng.nextFloat(-1.5f, 1.5f);
                 if(_gameContext && _gameContext->renderer){ // Use context
                     Renderer& r = *_gameContext->renderer;
                     _quantaPool[k_loop].x = std::max(0.0f, std::min((float)r.getWidth() -1, _quantaPool[k_loop].x));
@@ -517,20 +529,21 @@ void _1AwakeningSparkScene::onButton3Click() {
 
 void _1AwakeningSparkScene::spawnBadQuanta() {
     Renderer& r = *_gameContext->renderer;
+    FastRNG& rng = _gameContext->rng;
     for (int i = 0; i < MAX_BAD_QUANTA; ++i) {
         if (!_badQuantaPool[i].active) {
-            _badQuantaPool[i].active = true; int edge = random(4);
-            if (edge == 0) { _badQuantaPool[i].x = -5; _badQuantaPool[i].y = random(0, r.getHeight()); }
-            else if (edge == 1) { _badQuantaPool[i].x = r.getWidth() + 5; _badQuantaPool[i].y = random(0, r.getHeight()); }
-            else if (edge == 2) { _badQuantaPool[i].x = random(0, r.getWidth()); _badQuantaPool[i].y = -5; }
-            else { _badQuantaPool[i].x = random(0, r.getWidth()); _badQuantaPool[i].y = r.getHeight() + 5; }
-            _badQuantaPool[i].vx = ((random(0, 101) / 100.0f) - 0.5f) * BAD_QUANTA_BASE_WANDER_SPEED * 2.0f;
-            _badQuantaPool[i].vy = ((random(0, 101) / 100.0f) - 0.5f) * BAD_QUANTA_BASE_WANDER_SPEED * 2.0f;
-            _badQuantaPool[i].lastRandomMoveTime = millis(); int sizeRoll = random(100);
-            if (sizeRoll < 55) { _badQuantaPool[i].health = 1; _badQuantaPool[i].radius = 1.5f; }
-            else if (sizeRoll < 85) { _badQuantaPool[i].health = 2; _badQuantaPool[i].radius = 2.0f; }
+            _badQuantaPool[i].active = true; int edge = rng.next(4);
+            if (edge == 0) { _badQuantaPool[i].x = -5; _badQuantaPool[i].y = static_cast<float>(rng.next(0, r.getHeight())); }
+            else if (edge == 1) { _badQuantaPool[i].x = r.getWidth() + 5; _badQuantaPool[i].y = static_cast<float>(rng.next(0, r.getHeight())); }
+            else if (edge == 2) { _badQuantaPool[i].x = static_cast<float>(rng.next(0, r.getWidth())); _badQuantaPool[i].y = -5; }
+            else { _badQuantaPool[i].x = static_cast<float>(rng.next(0, r.getWidth())); _badQuantaPool[i].y = r.getHeight() + 5; }
+            _badQuantaPool[i].vx = (rng.nextFloat() - 0.5f) * BAD_QUANTA_BASE_WANDER_SPEED * 2.0f;
+            _badQuantaPool[i].vy = (rng.nextFloat() - 0.5f) * BAD_QUANTA_BASE_WANDER_SPEED * 2.0f;
+            _badQuantaPool[i].lastRandomMoveTime = millis(); uint32_t sizeRoll = rng.next(100u);
+            if (sizeRoll < 55u) { _badQuantaPool[i].health = 1; _badQuantaPool[i].radius = 1.5f; }
+            else if (sizeRoll < 85u) { _badQuantaPool[i].health = 2; _badQuantaPool[i].radius = 2.0f; }
             else { _badQuantaPool[i].health = 3; _badQuantaPool[i].radius = 2.5f; }
-            _badQuantaPool[i].spawnTime = millis(); _badQuantaPool[i].waveAnimationTime = random(0, 1000);
+            _badQuantaPool[i].spawnTime = millis(); _badQuantaPool[i].waveAnimationTime = static_cast<float>(rng.next(1000u));
             debugPrintf(DebugFeature::SCENES, "Spawned Bad Quanta %d (Health: %d, Radius: %.1f) at %.1f, %.1f\r\n",
                         i, _badQuantaPool[i].health, static_cast<double>(_badQuantaPool[i].radius),
                         static_cast<double>(_badQuantaPool[i].x), static_cast<double>(_badQuantaPool[i].y));
@@ -539,7 +552,7 @@ void _1AwakeningSparkScene::spawnBadQuanta() {
     }
 }
 
-void _1AwakeningSparkScene::updateBadQuanta(unsigned long currentTime) {
+void _1AwakeningSparkScene::updateBadQuanta(unsigned long currentTime, float dtFactor) {
     Renderer& r = *_gameContext->renderer;
     float currentAttractStrength = BAD_QUANTA_BASE_ATTRACT_STRENGTH + (_currentDifficultyLevel * 0.05f);
     float currentWanderSpeed = BAD_QUANTA_BASE_WANDER_SPEED + (_currentDifficultyLevel * 0.03f);
@@ -548,19 +561,19 @@ void _1AwakeningSparkScene::updateBadQuanta(unsigned long currentTime) {
             if (currentTime - _badQuantaPool[i].spawnTime > _badQuantaPool[i].lifetimeMs) {
                 _badQuantaPool[i].active = false; debugPrintf(DebugFeature::SCENES, "Bad Quanta %d timed out and disappeared.\r\n", i); continue;
             }
-            _badQuantaPool[i].waveAnimationTime += 0.05f;
+            _badQuantaPool[i].waveAnimationTime += 0.05f * dtFactor;
             if (currentTime - _badQuantaPool[i].lastRandomMoveTime > BAD_QUANTA_RANDOM_MOVE_INTERVAL_MS) {
-                _badQuantaPool[i].vx = ((random(0, 101) / 100.0f) - 0.5f) * currentWanderSpeed * 2.0f;
-                _badQuantaPool[i].vy = ((random(0, 101) / 100.0f) - 0.5f) * currentWanderSpeed * 2.0f;
+                _badQuantaPool[i].vx = (_gameContext->rng.nextFloat() - 0.5f) * currentWanderSpeed * 2.0f;
+                _badQuantaPool[i].vy = (_gameContext->rng.nextFloat() - 0.5f) * currentWanderSpeed * 2.0f;
                 _badQuantaPool[i].lastRandomMoveTime = currentTime;
             }
-            _badQuantaPool[i].x += _badQuantaPool[i].vx; _badQuantaPool[i].y += _badQuantaPool[i].vy;
+            _badQuantaPool[i].x += _badQuantaPool[i].vx * dtFactor; _badQuantaPool[i].y += _badQuantaPool[i].vy * dtFactor;
             float dx_to_spark = _sparkX - _badQuantaPool[i].x; float dy_to_spark = _sparkY - _badQuantaPool[i].y;
             float distSq_to_spark = dx_to_spark * dx_to_spark + dy_to_spark * dy_to_spark;
             if (distSq_to_spark < BAD_QUANTA_AUTO_ATTRACT_RADIUS * BAD_QUANTA_AUTO_ATTRACT_RADIUS && distSq_to_spark > 0.01f) {
                 float invDist = TrigUtils::fastInvSqrt(distSq_to_spark);
-                _badQuantaPool[i].x += (dx_to_spark * invDist) * currentAttractStrength;
-                _badQuantaPool[i].y += (dy_to_spark * invDist) * currentAttractStrength;
+                _badQuantaPool[i].x += (dx_to_spark * invDist) * currentAttractStrength * dtFactor;
+                _badQuantaPool[i].y += (dy_to_spark * invDist) * currentAttractStrength * dtFactor;
             }
             if (_badQuantaPool[i].x - _badQuantaPool[i].radius < 0) { _badQuantaPool[i].x = _badQuantaPool[i].radius; _badQuantaPool[i].vx *= -1;}
             if (_badQuantaPool[i].x + _badQuantaPool[i].radius > r.getWidth()) { _badQuantaPool[i].x = r.getWidth() - _badQuantaPool[i].radius; _badQuantaPool[i].vx *= -1;}
@@ -575,9 +588,11 @@ void _1AwakeningSparkScene::updateBadQuanta(unsigned long currentTime) {
                             i, static_cast<double>(_sparkEnergy), _badQuantaPool[i].health);
                 if (_badQuantaPool[i].health <= 0) {
                     _badQuantaPool[i].active = false; debugPrintf(DebugFeature::SCENES, "Bad quanta %d destroyed by collision!\r\n", i);
-                } else {
+                } else if (distSq_to_spark > 0.01f) {
                     float invDist = TrigUtils::fastInvSqrt(distSq_to_spark);
                     _badQuantaPool[i].x -= (dx_to_spark * invDist) * 7.0f; _badQuantaPool[i].y -= (dy_to_spark * invDist) * 7.0f;
+                } else {
+                    _badQuantaPool[i].x += 7.0f;
                 }
             }
         }
@@ -608,6 +623,10 @@ void _1AwakeningSparkScene::triggerScreenShake() { if (getEffectsManager()) { ge
 
 void _1AwakeningSparkScene::triggerAbsorbEffect(float x, float y, int size) {
     if (getParticleSystem()) { getParticleSystem()->spawnAbsorbEffect(_sparkX, _sparkY, x, y, 4, size); }
+}
+
+int _1AwakeningSparkScene::getCurrentSparkDisplaySize() const {
+    return std::min(_sparkSize + static_cast<int>(_sparkEnergy / (ENERGY_TO_COLLECT / 2.0f)), 6);
 }
 
 void _1AwakeningSparkScene::completeStage() {

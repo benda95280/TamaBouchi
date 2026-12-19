@@ -1,14 +1,10 @@
 #include <Arduino.h>
-#include <Network.h>
-#include <vector>
+#include "Helper/SpscRingBuffer.h"
 #include <string>
 
 #include "esp_sleep.h"
-#include "esp_timer.h"
-#include <sys/time.h>
 
 #include <freertos/FreeRTOS.h>
-#include <freertos/queue.h>
 
 #include "DebugUtils.h"
 
@@ -23,7 +19,6 @@
 #include "Scenes/SceneSleeping/SleepingScene.h"
 #include "Scenes/SceneStats/StatsScene.h"
 #include "Scenes/SceneMenuParameters/MenuParametersScene.h"
-#include "Scenes/Games/GameScene.h"
 #include "Scenes/Games/FlappyTuck/FlappyTuckScene.h"
 #include "Scenes/ScenePlayMenu/PlayMenuScene.h"
 #include "Scenes/Prequel/_0LanguageSelectScene.h"
@@ -41,7 +36,6 @@
 #include "DialogBox/DialogBox.h"
 #include "Helper/EffectsManager.h"
 #include "Helper/DrawColorGuard.h"
-#include "Helper/FastDraw.h"
 #include "ParticleSystem.h"
 #include "System/DeepSleepController.h"
 #include "Scenes/Prequel/PrequelManager.h"
@@ -70,7 +64,11 @@
 // Global language setting
 Language currentLanguage = Language::ENGLISH;
 
+#ifdef DEBUG_ENABLED
 bool showDebugFPS = true;
+#else
+bool showDebugFPS = false;
+#endif
 
 bool isEmergencyMode = false;
 void drawEmergencyScreen();
@@ -117,26 +115,14 @@ struct WebButtonQueue {
         EDGE_Event eventType;
     };
     static constexpr uint8_t CAPACITY = 16;
-    static constexpr uint8_t MASK = CAPACITY - 1;
-    std::array<Event, CAPACITY> items{};
-    std::atomic<uint8_t> head{0};
-    std::atomic<uint8_t> tail{0};
+    SpscRingBuffer<Event, CAPACITY, uint8_t> ring;
 
     bool tryPush(EDGE_Button btn, EDGE_Event evt) {
-        uint8_t h = head.load(std::memory_order_relaxed);
-        uint8_t next = (h + 1u) & MASK;
-        if (next == tail.load(std::memory_order_acquire)) return false;
-        items[h] = {btn, evt};
-        head.store(next, std::memory_order_release);
-        return true;
+        return ring.tryPush({btn, evt});
     }
 
     bool tryPop(Event& out) {
-        uint8_t t = tail.load(std::memory_order_relaxed);
-        if (t == head.load(std::memory_order_acquire)) return false;
-        out = items[t];
-        tail.store((t + 1u) & MASK, std::memory_order_release);
-        return true;
+        return ring.tryPop(out);
     }
 };
 static WebButtonQueue webButtonQueue;
@@ -146,8 +132,7 @@ const unsigned long TICK_INTERVAL_MICROS = 1000000 / TICK_SPEED;
 unsigned long previousTickTime = 0;
 unsigned long lastActivityTime = 0;
 
-const unsigned long ONE_MINUTE_MILLIS = 60000UL;
-const unsigned long INACTIVITY_TIMEOUT_MILLIS = 2 * ONE_MINUTE_MILLIS;
+const unsigned long INACTIVITY_TIMEOUT_MILLIS = 2UL * ONE_MINUTE_MS;
 
 RTC_DATA_ATTR uint32_t rtc_sleep_entry_epoch_sec = 0;
 RTC_DATA_ATTR bool wokeFromDeepSleep = false;
@@ -415,7 +400,7 @@ void setup()
 
     debugPrint_P(DebugFeature::SYSTEM, PSTR("Display and Engine setup completed."));
     gameContext.wifiManager->init(WIFI_SSID, WIFI_PASSWORD, server_ptr, u8g2, OTA_PASSWORD, gameContext.gameStats);
-    tcpShellServer.begin(server_ptr, forwardedSerial_ptr, gameContext.commandHandler);
+    tcpShellServer.begin(server_ptr, forwardedSerial_ptr, gameContext.commandHandler, gameContext.wifiManager);
     server_ptr->begin();
     debugPrint_P(DebugFeature::WIFI_MANAGER, PSTR("WiFi Manager initialized and HTTP server started for OTA."));
     debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing WebSerial OnMessage..."));
@@ -647,19 +632,23 @@ void loop()
         if (showDebugFPS && !managesDrawing && u8g2) {
             static int currentFPS = 0;
             static char fpsBuf[16] = "FPS:?";
+            static int fpsWidth = 0;
             static unsigned long fpsStartTime = 0;
             static int fpsFrameCount = 0;
-            
+
+            DrawColorGuard colorGuard(u8g2, static_cast<uint8_t>(DrawMode::XOR));
+            u8g2->setFont(FONT_SMALL);
             fpsFrameCount++;
             if (currentMillis - fpsStartTime >= 1000) {
                 currentFPS = fpsFrameCount;
                 snprintf(fpsBuf, sizeof(fpsBuf), "FPS:%d", currentFPS);
+                fpsWidth = u8g2->getStrWidth(fpsBuf);
                 fpsFrameCount = 0;
                 fpsStartTime = currentMillis;
+            } else if (fpsWidth == 0) {
+                fpsWidth = u8g2->getStrWidth(fpsBuf);
             }
-            DrawColorGuard colorGuard(u8g2, static_cast<uint8_t>(DrawMode::XOR));
-            u8g2->setFont(u8g2_font_4x6_tr);
-            u8g2->drawStr(SCREEN_WIDTH - 28, MENU_TOP_OFFSET, fpsBuf);
+            u8g2->drawStr(SCREEN_WIDTH - fpsWidth - 1, MENU_TOP_OFFSET, fpsBuf);
         }
         // --- END FPS COUNTER ---
 
@@ -696,7 +685,8 @@ void loop()
             // Quick prefix checks avoid full strcmp when possible
             bool isProtected = (curScene[0] == 'B' && strcmp(curScene, "BOOT") == 0) ||
                                (curScene[0] == 'S' && strcmp(curScene, "SLEEPING") == 0) ||
-                               (curScene[0] == 'P' && strncmp(curScene, "PREQUEL", 7) == 0);
+                               (curScene[0] == 'P' && strncmp(curScene, "PREQUEL", 7) == 0) ||
+                               (curScene[0] == 'L' && strcmp(curScene, "LANGUAGE_SELECT_PREQUEL") == 0);
             if (!isProtected) {
                 debugPrint_P(DebugFeature::SYSTEM, PSTR("Global Sleep Check: Forcing UI to SleepingScene."));
                 gameContext.sceneManager->requestSetCurrentScene("SLEEPING");
@@ -734,39 +724,38 @@ void loop()
 void drawEmergencyScreen() {
     if (!u8g2) return;
 
-    u8g2->firstPage();
-    do {
-        u8g2->setDrawColor(static_cast<uint8_t>(DrawMode::Solid));
-        u8g2->setFont(FONT_MEDIUM);
-        
-        // Titre
-        int fontH = u8g2->getMaxCharHeight();
-        int headerH = fontH + 4;
-        u8g2->drawBox(0, 0, SCREEN_WIDTH, headerH);
-        u8g2->setDrawColor(static_cast<uint8_t>(DrawMode::Clear));
-        int titleW = u8g2->getStrWidth("RECOVERY MODE");
-        u8g2->drawStr((SCREEN_WIDTH - titleW) / 2, headerH - 3, "RECOVERY MODE");
-        
-        // Status WiFi
-        u8g2->setDrawColor(static_cast<uint8_t>(DrawMode::Solid));
-        if (WiFi.status() == WL_CONNECTED) {
-            IPAddress ip = WiFi.localIP();
-            char ipBuf[16];
-            snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
-            u8g2->drawStr(5, headerH + fontH + 2, "Status: Connected");
-            u8g2->drawStr(5, headerH + (fontH * 2) + 6, "IP:");
-            u8g2->drawStr(25, headerH + (fontH * 2) + 6, ipBuf);
-            
-            // Consigne utilisateur
-            u8g2->setFont(FONT_SMALL);
-            int urlW = u8g2->getStrWidth("Go to /update");
-            u8g2->drawStr((SCREEN_WIDTH - urlW) / 2, SCREEN_HEIGHT - 4, "Go to /update");
-        } else {
-            u8g2->drawStr(5, headerH + fontH + 2, "Status: Connecting...");
-            u8g2->drawStr(5, headerH + (fontH * 2) + 6, "SSID:");
-            if (gameContext.wifiManager) {
-                u8g2->drawStr(35, headerH + (fontH * 2) + 6, gameContext.wifiManager->getSSID());
-            }
+    u8g2->clearBuffer();
+    u8g2->setDrawColor(static_cast<uint8_t>(DrawMode::Solid));
+    u8g2->setFont(FONT_MEDIUM);
+
+    // Titre
+    int fontH = u8g2->getMaxCharHeight();
+    int headerH = fontH + 4;
+    u8g2->drawBox(0, 0, SCREEN_WIDTH, headerH);
+    u8g2->setDrawColor(static_cast<uint8_t>(DrawMode::Clear));
+    int titleW = u8g2->getStrWidth("RECOVERY MODE");
+    u8g2->drawStr((SCREEN_WIDTH - titleW) / 2, headerH - 3, "RECOVERY MODE");
+
+    // Status WiFi
+    u8g2->setDrawColor(static_cast<uint8_t>(DrawMode::Solid));
+    if (WiFi.status() == WL_CONNECTED) {
+        IPAddress ip = WiFi.localIP();
+        char ipBuf[16];
+        snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+        u8g2->drawStr(5, headerH + fontH + 2, "Status: Connected");
+        u8g2->drawStr(5, headerH + (fontH * 2) + 6, "IP:");
+        u8g2->drawStr(25, headerH + (fontH * 2) + 6, ipBuf);
+
+        // Consigne utilisateur
+        u8g2->setFont(FONT_SMALL);
+        int urlW = u8g2->getStrWidth("Go to /update");
+        u8g2->drawStr((SCREEN_WIDTH - urlW) / 2, SCREEN_HEIGHT - 4, "Go to /update");
+    } else {
+        u8g2->drawStr(5, headerH + fontH + 2, "Status: Connecting...");
+        u8g2->drawStr(5, headerH + (fontH * 2) + 6, "SSID:");
+        if (gameContext.wifiManager) {
+            u8g2->drawStr(35, headerH + (fontH * 2) + 6, gameContext.wifiManager->getSSID());
         }
-    } while (u8g2->nextPage());
+    }
+    u8g2->sendBuffer();
 }

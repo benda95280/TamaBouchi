@@ -28,13 +28,9 @@ public:
     static void performEmergencyCleanup(GameContext& context);
     
     /**
-     * Check heap status and return severity level
+     * Check heap status and return severity level (alias to HeapMonitor::HeapStatus)
      */
-    enum class HeapStatus {
-        HEALTHY,      // > 15KB free
-        WARNING,      // 8-15KB free
-        CRITICAL      // < 8KB free
-    };
+    using HeapStatus = HeapMonitor::HeapStatus;
     
     [[nodiscard]] static HeapStatus checkHeapStatus();
 };

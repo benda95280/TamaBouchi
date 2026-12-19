@@ -342,13 +342,14 @@ void DialogBox::update(unsigned long currentTime)
         bool autoScrollJustFinishedReading = false;
         if (_isAutoScrolling == false && _canScrollDown == false && _lastAutoScrollTime != 0)
         {
-            if (currentTime < _tempMessageEndTime && currentTime < _lastAutoScrollTime + _dynamicScrollIntervalMs)
+            if (static_cast<long>(currentTime - _tempMessageEndTime) < 0 &&
+                (currentTime - _lastAutoScrollTime) < _dynamicScrollIntervalMs)
             {
                 autoScrollJustFinishedReading = true;
             }
         }
 
-        if (!autoScrollJustFinishedReading && currentTime >= _tempMessageEndTime)
+        if (!autoScrollJustFinishedReading && static_cast<long>(currentTime - _tempMessageEndTime) >= 0)
         {
             close();
             return;
@@ -374,7 +375,10 @@ void DialogBox::update(unsigned long currentTime)
                 if (!_canScrollDown)
                 {
                     _isAutoScrolling = false;
-                    _tempMessageEndTime = std::max(_tempMessageEndTime, currentTime + _dynamicScrollIntervalMs);
+                    const unsigned long minEndTime = currentTime + _dynamicScrollIntervalMs;
+                    if (static_cast<long>(_tempMessageEndTime - minEndTime) < 0) {
+                        _tempMessageEndTime = minEndTime;
+                    }
                 }
             }
         }
@@ -383,7 +387,10 @@ void DialogBox::update(unsigned long currentTime)
             _isAutoScrolling = false;
             if (_lastAutoScrollTime != 0)
             {
-                _tempMessageEndTime = std::max(_tempMessageEndTime, currentTime + _dynamicScrollIntervalMs);
+                const unsigned long minEndTime = currentTime + _dynamicScrollIntervalMs;
+                if (static_cast<long>(_tempMessageEndTime - minEndTime) < 0) {
+                    _tempMessageEndTime = minEndTime;
+                }
                 _lastAutoScrollTime = 0;
             }
         }

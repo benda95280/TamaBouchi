@@ -20,7 +20,9 @@ private:
     GEMItem menuItemLanguageSelect;
     GEMItem menuItemConfirm; 
 
+    void onLanguageSelectChange();
     void onLanguageConfirm();
+    void updateLocalizedTitles();
 };
 
 #endif // LANGUAGE_SELECT_SCENE_H

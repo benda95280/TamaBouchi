@@ -1,8 +1,8 @@
 #include "PeriodicTaskManager.h"
 #include "GameStats.h"
-#include "character/CharacterManager.h"
-#include "SerialForwarder.h"
+#include "Character/CharacterManager.h"
 #include "Helper/EffectsManager.h"
+#include "GlobalMappings.h"
 #include <algorithm> 
 #include "../System/GameContext.h" // <<< NEW INCLUDE
 
@@ -30,12 +30,12 @@ void PeriodicTaskManager::update(unsigned long currentTime, unsigned long lastAc
 
 
     unsigned long elapsedMin = currentTime - _lastMinuteCheckTime;
-    if (elapsedMin >= ONE_MINUTE_MILLIS) {
-        unsigned long minutesPassed = elapsedMin / ONE_MINUTE_MILLIS;
-        _lastMinuteCheckTime += minutesPassed * ONE_MINUTE_MILLIS;
+    if (elapsedMin >= ONE_MINUTE_MS) {
+        unsigned long minutesPassed = elapsedMin / ONE_MINUTE_MS;
+        _lastMinuteCheckTime += minutesPassed * ONE_MINUTE_MS;
 
         // Cast to signed long to safely handle minor frame desync wrap-arounds
-        if ((long)(currentTime - lastActivityTime) < (long)((minutesPassed + 1) * ONE_MINUTE_MILLIS)) { 
+        if ((long)(currentTime - lastActivityTime) < (long)((minutesPassed + 1) * ONE_MINUTE_MS)) { 
             gameStats->playingTimeMinutes += minutesPassed;
             debugPrintf(DebugFeature::TASK,"PeriodicTask: playingTimeMinutes updated by %lu to %u\r\n", minutesPassed, gameStats->playingTimeMinutes);
         }
@@ -84,8 +84,8 @@ void PeriodicTaskManager::update(unsigned long currentTime, unsigned long lastAc
         _shootingStarFiredToday = false;
     }
 
-    // Check if it's night time (before dawn or after dusk)
-    if (!_shootingStarFiredToday && (timeOfDay < 0.2f || timeOfDay > 0.8f)) {
+    // Check if it's night time using shared curve (consistent with sky star visibility)
+    if (!_shootingStarFiredToday && GameMath::getNightDarknessFactor(timeOfDay) >= 0.5f) {
         if (_context.rng.next(100) < 15) { // 15% daily probability
             if (_context.effectsManager && _context.effectsManager->triggerShootingStar()) {
                 _shootingStarFiredToday = true;

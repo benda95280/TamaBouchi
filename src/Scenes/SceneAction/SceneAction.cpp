@@ -3,14 +3,12 @@
 #include "SceneManager.h"
 #include "InputManager.h"
 #include "Renderer.h"
-#include <SerialForwarder.h>
 #include <U8g2lib.h>
 #include "ActionGraphics.h"
 #include "GameStats.h"
 #include "Localization.h"
 #include <algorithm>
 #include <cstring>
-#include "Animator.h"
 #include "../../DialogBox/DialogBox.h"
 #include "../../DebugUtils.h"
 #include "DialogKeys.h"
@@ -337,12 +335,10 @@ void SceneAction::performGridAction(GridAction action)
         getDialogBox()->showTemporary("Dried!");
         break;
     case GridAction::MEDICINE_FIOLE:
-        doMedicineFiole(gameStats);
-        stateChanged = true;
+        stateChanged = doMedicineFiole(gameStats);
         break;
     case GridAction::MEDICINE_SERINGUE:
-        doMedicineSeringue(gameStats);
-        stateChanged = true;
+        stateChanged = doMedicineSeringue(gameStats);
         break;
     case GridAction::MEDICINE_PANSEMENT:
         doMedicinePansement(gameStats);
@@ -351,8 +347,7 @@ void SceneAction::performGridAction(GridAction action)
         doMedicineBandage(gameStats);
         break;
     case GridAction::MEDICINE_GELULE:
-        doMedicineGelule(gameStats);
-        stateChanged = true;
+        stateChanged = doMedicineGelule(gameStats);
         break;
     case GridAction::MEDICINE_THERMOMETRE:
         doMedicineThermometre(gameStats);
@@ -421,7 +416,7 @@ void SceneAction::doCleaningPapier(GameStats* gs) { debugPrint(DebugFeature::SCE
 void SceneAction::doCleaningDentifrice(GameStats* gs) { debugPrint(DebugFeature::SCENES, "Cleaning: Dentifrice (Toothpaste) - Action TBD"); }
 void SceneAction::doCleaningServiette(GameStats* gs) { debugPrint(DebugFeature::SCENES, "Cleaning: Serviette (Towel) - Action TBD"); }
 
-void SceneAction::applyMedicine(GameStats* gs, const char* logName, bool canCure, uint8_t healthGain,
+bool SceneAction::applyMedicine(GameStats* gs, const char* logName, bool canCure, uint8_t healthGain,
                                 uint8_t happinessGain, const char* curedMsg, const char* curedLog)
 {
     debugPrintf(DebugFeature::SCENES, "Medicine: %s selected\r\n", logName);
@@ -437,24 +432,23 @@ void SceneAction::applyMedicine(GameStats* gs, const char* logName, bool canCure
         debugPrint(DebugFeature::SCENES, curedLog);
         if (getDialogBox())
             getDialogBox()->showTemporary(curedMsg);
+        return true;
     }
-    else
-    {
-        debugPrintf(DebugFeature::SCENES, "%s had no effect.\r\n", logName);
-        if (getDialogBox())
-            getDialogBox()->showTemporary("No effect!");
-    }
+    debugPrintf(DebugFeature::SCENES, "%s had no effect.\r\n", logName);
+    if (getDialogBox())
+        getDialogBox()->showTemporary("No effect!");
+    return false;
 }
 
-void SceneAction::doMedicineFiole(GameStats* gs)
+bool SceneAction::doMedicineFiole(GameStats* gs)
 {
-    applyMedicine(gs, "Fiole", gs->sickness == Sickness::VOMIT || gs->sickness == Sickness::DIARRHEA,
-                  15, 0, "Cured!", "Vial administered, sickness cured.");
+    return applyMedicine(gs, "Fiole", gs->sickness == Sickness::VOMIT || gs->sickness == Sickness::DIARRHEA,
+                         15, 0, "Cured!", "Vial administered, sickness cured.");
 }
-void SceneAction::doMedicineSeringue(GameStats* gs)
+bool SceneAction::doMedicineSeringue(GameStats* gs)
 {
-    applyMedicine(gs, "Seringue", gs->sickness == Sickness::COLD || gs->sickness == Sickness::HOT,
-                  20, 0, "Cured!", "Syringe administered, sickness cured.");
+    return applyMedicine(gs, "Seringue", gs->sickness == Sickness::COLD || gs->sickness == Sickness::HOT,
+                         20, 0, "Cured!", "Syringe administered, sickness cured.");
 }
 void SceneAction::doMedicinePansement(GameStats* gs)
 {
@@ -468,10 +462,10 @@ void SceneAction::doMedicineBandage(GameStats* gs)
     if (getDialogBox())
         getDialogBox()->showTemporary("All wrapped up!");
 }
-void SceneAction::doMedicineGelule(GameStats* gs)
+bool SceneAction::doMedicineGelule(GameStats* gs)
 {
-    applyMedicine(gs, "Gelule", gs->sickness == Sickness::HEADACHE,
-                  5, 10, "Headache gone!", "Pill administered, headache cured.");
+    return applyMedicine(gs, "Gelule", gs->sickness == Sickness::HEADACHE,
+                         5, 10, "Headache gone!", "Pill administered, headache cured.");
 }
 void SceneAction::doMedicineThermometre(GameStats* gs)
 {

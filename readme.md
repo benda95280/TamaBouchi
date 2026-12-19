@@ -225,10 +225,10 @@ This project is licensed under the [GNU General Public License v3.0](LICENSE).
 | --- | --- | --- |
 | **ESP32-Game-Engine [EDGE]** | Nicolas Bourré / benda95280 fork | `MIT` |
 | **ScreenStreamer (`U8g2WebStreamer`)** | benda95280 | — |
-| **MycilaWebSerial** | Mathieu Carbou | `GPL-3.0` |
+| **MycilaWebSerial** | Mathieu Carbou / benda95280 fork | `GPL-3.0` |
 | **U8g2** | Oliver Kraus | `BSD 2-Clause` |
-| **GEM** | Armin Joachimsmeyer / benda95280 fork | `MIT` |
-| **FastNoiseLite** | Auburn / Jordan Peck | `MIT` |
+| **GEM** | Alexander 'Spirik' Spiridonov / benda95280 fork | `MIT` |
+| **FastNoiseLite** | Auburn / Jordan Peck (locally modified: `TrigUtils::fastSqrt`, `fabsf`) | `MIT` |
 | **ESPAsyncWebServer & AsyncTCP** | Hristo Gochkov | `LGPL-3.0` |
 
 ## Resources

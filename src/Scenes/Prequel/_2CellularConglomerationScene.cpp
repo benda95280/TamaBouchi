@@ -5,10 +5,8 @@
 #include "InputManager.h"
 #include "Renderer.h"
 #include "GameStats.h"
-#include "SerialForwarder.h"
 #include "Localization.h"
 #include <cmath>
-#include <vector>
 #include <limits>
 #include "../../Helper/EffectsManager.h"
 #include "../../ParticleSystem.h"
@@ -37,8 +35,8 @@ void _2CellularConglomerationScene::onSceneEnter()
 {
     debugPrint(DebugFeature::SCENES, "_2CellularConglomerationScene::onEnter");
     _instructionsShown = false;
-    _noiseOffsetX = random(0, 1000) / 10.0f;
-    _noiseOffsetY = random(0, 1000) / 10.0f;
+    _noiseOffsetX = _gameContext->rng.nextFloat(0.0f, 100.0f);
+    _noiseOffsetY = _gameContext->rng.nextFloat(0.0f, 100.0f);
     updateNoiseMaps(); // Pre-calculate initial noise
     setupBondingPhase();
     showInstructionLines({
@@ -55,14 +53,14 @@ void _2CellularConglomerationScene::updateNoiseMaps() {
         cellNoise.SetNoiseType(FastNoiseLite::NoiseType_Cellular);
         cellNoise.SetFrequency(0.05f);
         cellNoise.SetCellularReturnType(FastNoiseLite::CellularReturnType_Distance2Div);
-        cellNoise.SetSeed(random(0, 10000));
+        cellNoise.SetSeed(_gameContext->rng.next(10000u));
         _noiseCache.precompute(cellNoise, 4.0f);
     }
     {
         FastNoiseLite hazardNoise;
         hazardNoise.SetNoiseType(FastNoiseLite::NoiseType_Perlin);
         hazardNoise.SetFrequency(0.08f);
-        hazardNoise.SetSeed(random(10000, 20000));
+        hazardNoise.SetSeed(_gameContext->rng.next(10000, 20000));
         _hazardCache.precompute(hazardNoise, 3.0f);
     }
 }
@@ -174,12 +172,13 @@ void _2CellularConglomerationScene::spawnProtoCell()
         if (!_cellPool[i].active)
         {
             _cellPool[i].active = true;
-            _cellPool[i].x = random(5, r.getWidth() - 5);
-            _cellPool[i].y = random(5, r.getHeight() - 5);
+            FastRNG& rng = _gameContext->rng;
+            _cellPool[i].x = static_cast<float>(rng.next(5, r.getWidth() - 5));
+            _cellPool[i].y = static_cast<float>(rng.next(5, r.getHeight() - 5));
             if (_enableCellDrift && _currentPhase != Stage2Phase::SPECIALIZATION)
             {
-                _cellPool[i].vx = ((random(0, 101) / 100.0f) - 0.5f) * _currentMaxDriftSpeed;
-                _cellPool[i].vy = ((random(0, 101) / 100.0f) - 0.5f) * _currentMaxDriftSpeed;
+                _cellPool[i].vx = (rng.nextFloat() - 0.5f) * _currentMaxDriftSpeed;
+                _cellPool[i].vy = (rng.nextFloat() - 0.5f) * _currentMaxDriftSpeed;
             }
             else
             {
@@ -392,9 +391,11 @@ void _2CellularConglomerationScene::attemptBond(bool success, int idx1, int idx2
     updateDifficultyAndCheckPhase();
 }
 
-void _2CellularConglomerationScene::updateDifficultyAndCheckPhase()
+void _2CellularConglomerationScene::updateDifficultyAndCheckPhase(bool refreshCounts)
 {
-    updateCellCounts();
+    if (refreshCounts) {
+        updateCellCounts();
+    }
     int leadClusterId = -1;
     _bondedCellCountInLead = 0;
     for (int i = 0; i < MAX_PROTO_CELLS; ++i)
@@ -453,8 +454,8 @@ void _2CellularConglomerationScene::updateDifficultyAndCheckPhase()
                 {
                     if (_cellPool[i].active && _cellPool[i].clusterId == -1)
                     {
-                        _cellPool[i].vx = ((random(0, 101) / 100.0f) - 0.5f) * _currentMaxDriftSpeed;
-                        _cellPool[i].vy = ((random(0, 101) / 100.0f) - 0.5f) * _currentMaxDriftSpeed;
+                        _cellPool[i].vx = (_gameContext->rng.nextFloat() - 0.5f) * _currentMaxDriftSpeed;
+                        _cellPool[i].vy = (_gameContext->rng.nextFloat() - 0.5f) * _currentMaxDriftSpeed;
                     }
                 }
             }
@@ -474,7 +475,7 @@ void _2CellularConglomerationScene::updateDifficultyAndCheckPhase()
         }
         else if (_enableCellDrift)
         {
-            _currentMaxDriftSpeed = 0.03f + 0.07f * ((float)_bondingDifficultyLevel / 4.0f);
+            _currentMaxDriftSpeed = 0.5f + 1.5f * ((float)_bondingDifficultyLevel / 4.0f);
         }
         bool shouldHaveHazards = (_bondingDifficultyLevel >= 2 && _bondingDifficultyLevel < 4);
         if (shouldHaveHazards != _enableHazards)
@@ -510,6 +511,9 @@ void _2CellularConglomerationScene::onSceneUpdate(unsigned long deltaTime)
 {
     unsigned long currentTime = millis();
 
+    if (getDialogBox())
+        getDialogBox()->update(currentTime);
+
     if (!_instructionsShown)
         return;
 
@@ -525,18 +529,20 @@ void _2CellularConglomerationScene::onSceneUpdate(unsigned long deltaTime)
     updateCellCounts();
     if (_currentPhase == Stage2Phase::BONDING_IDLE)
     {
+        bool spawned = false;
         if (_bondedCellCountInLead < _clusterSizeGoal && _activeCellCount < MAX_PROTO_CELLS &&
-            (_unbondedCellCount + _clusterLeadCount < 2) && random(100) < 25)
+            (_unbondedCellCount + _clusterLeadCount < 2) && _gameContext->rng.next(100u) < 25u)
         {
             debugPrintf(DebugFeature::SCENES, "Low potential partners (%d unbonded, %d leads), spawning cell.\r\n", _unbondedCellCount, _clusterLeadCount);
             spawnProtoCell();
+            spawned = true;
         }
-        updateDifficultyAndCheckPhase();
+        updateDifficultyAndCheckPhase(spawned);
     }
     else if (_currentPhase == Stage2Phase::BONDING_TIMING_ACTIVE)
     {
         updateBondingTimingGame(deltaTime);
-        updateDifficultyAndCheckPhase();
+        updateDifficultyAndCheckPhase(false);
     }
     else
     {
@@ -635,6 +641,16 @@ void _2CellularConglomerationScene::drawBondingPhase(Renderer &renderer)
             int drawY = rOffsetY + (int)_cellPool[i].y;
             if (_cellPool[i].clusterId != -1)
             {
+                if (_cellPool[i].isClusterLead)
+                {
+                    for (int j = 0; j < MAX_PROTO_CELLS; ++j)
+                    {
+                        if (i != j && _cellPool[j].active && _cellPool[j].clusterId == _cellPool[i].clusterId)
+                        {
+                            u8g2->drawLine(drawX, drawY, rOffsetX + (int)_cellPool[j].x, rOffsetY + (int)_cellPool[j].y);
+                        }
+                    }
+                }
                 u8g2->drawDisc(drawX, drawY, 3);
                 if (_cellPool[i].isClusterLead)
                 {
@@ -718,7 +734,8 @@ void _2CellularConglomerationScene::drawSpecializationPhase(Renderer &renderer)
             break;
         case CellSpecialization::NONE:
         default:
-            u8g2->drawCircle(cellX, cellY, 2);
+            u8g2->drawLine(cellX - 2, cellY, cellX + 2, cellY);
+            u8g2->drawLine(cellX, cellY - 2, cellX, cellY + 2);
             break;
         }
         if (i == _selectedCellIndexInCluster)
@@ -726,18 +743,19 @@ void _2CellularConglomerationScene::drawSpecializationPhase(Renderer &renderer)
             u8g2->drawFrame(cellX - 5, cellY - 5, 10, 10);
         }
     }
-    int indicatorX = renderer.getXOffset() + 3;
-    int indicatorY = renderer.getYOffset() + 3;
+    int indicatorX = renderer.getXOffset() + 6;
+    int indicatorY = renderer.getYOffset() + 6;
+    u8g2->drawFrame(indicatorX - 5, indicatorY - 5, 11, 11);
     switch (_selectedSpecType)
     {
     case CellSpecialization::TYPE_A:
-        u8g2->drawCircle(indicatorX + 1, indicatorY + 1, 1);
+        u8g2->drawCircle(indicatorX, indicatorY, 3);
         break;
     case CellSpecialization::TYPE_B:
-        u8g2->drawDisc(indicatorX + 1, indicatorY + 1, 1);
+        u8g2->drawDisc(indicatorX, indicatorY, 3);
         break;
     case CellSpecialization::TYPE_C:
-        u8g2->drawFrame(indicatorX, indicatorY, 3, 3);
+        u8g2->drawFrame(indicatorX - 2, indicatorY - 2, 5, 5);
         break;
     default:
         break;
@@ -751,10 +769,6 @@ void _2CellularConglomerationScene::drawSpecializationPhase(Renderer &renderer)
 
 void _2CellularConglomerationScene::onButton1Click()
 {
-    if (handleDialogKeyPress(DLG_KEY_UP))
-    {
-        return;
-    }
     if (!_instructionsShown)
         return;
     if (_currentPhase == Stage2Phase::BONDING_IDLE)
@@ -779,10 +793,6 @@ void _2CellularConglomerationScene::onButton1Click()
 
 void _2CellularConglomerationScene::onButton2Click()
 {
-    if (handleDialogKeyPress(DLG_KEY_DOWN))
-    {
-        return;
-    }
     if (!_instructionsShown)
         return;
     if (_currentPhase == Stage2Phase::BONDING_IDLE)
@@ -810,14 +820,6 @@ void _2CellularConglomerationScene::onButton2Click()
 
 void _2CellularConglomerationScene::onButton3Click()
 {
-    if (handleDialogKeyPress(DLG_KEY_OK))
-    {
-        if (getDialogBox() && !getDialogBox()->isActive() && !_instructionsShown)
-        {
-            _instructionsShown = true;
-        }
-        return;
-    }
     if (!_instructionsShown)
         return;
     if (_currentPhase == Stage2Phase::BONDING_IDLE)
@@ -929,10 +931,18 @@ void _2CellularConglomerationScene::onButton3Click()
         if (_activeClusterCount > 0 && _selectedCellIndexInCluster < _activeClusterCount)
         {
             int targetCellPoolIndex = _activeClusterIndices[_selectedCellIndexInCluster];
-            if (_cellPool[targetCellPoolIndex].specialization == CellSpecialization::NONE)
+            CellSpecialization prevSpec = _cellPool[targetCellPoolIndex].specialization;
+            if (prevSpec != _selectedSpecType)
             {
+                if (prevSpec == CellSpecialization::TYPE_A)
+                    _specTypeACount--;
+                else if (prevSpec == CellSpecialization::TYPE_B)
+                    _specTypeBCount--;
+                else if (prevSpec == CellSpecialization::TYPE_C)
+                    _specTypeCCount--;
+
                 _cellPool[targetCellPoolIndex].specialization = _selectedSpecType;
-                debugPrintf(DebugFeature::SCENES, "Stage2: Applied Spec %d to cell index %d.\r\n", (int)_selectedSpecType, targetCellPoolIndex);
+                debugPrintf(DebugFeature::SCENES, "Stage2: Applied Spec %d (was %d) to cell index %d.\r\n", (int)_selectedSpecType, (int)prevSpec, targetCellPoolIndex);
                 if (_selectedSpecType == CellSpecialization::TYPE_A)
                     _specTypeACount++;
                 else if (_selectedSpecType == CellSpecialization::TYPE_B)
@@ -945,10 +955,6 @@ void _2CellularConglomerationScene::onButton3Click()
                     return;
                 }
             }
-            else
-            {
-                debugPrintf(DebugFeature::SCENES, "Stage2: Cell %d already specialized.\r\n", targetCellPoolIndex);
-            }
         }
     }
 }
@@ -956,21 +962,38 @@ void _2CellularConglomerationScene::onButton3Click()
 void _2CellularConglomerationScene::recallUnbondedCells()
 {
     Renderer &r = *_gameContext->renderer;
-    float centerX = r.getWidth() / 2.0f;
-    float centerY = r.getHeight() / 2.0f;
-    debugPrint(DebugFeature::SCENES, "Applying Recall Pulse to unbonded cells.");
+    float targetX = r.getWidth() / 2.0f;
+    float targetY = r.getHeight() / 2.0f;
+    int primaryClusterId = -1;
     for (int i = 0; i < MAX_PROTO_CELLS; ++i)
     {
-        if (_cellPool[i].active && _cellPool[i].clusterId == -1)
+        if (_cellPool[i].active && _cellPool[i].isClusterLead)
         {
-            float dx = centerX - _cellPool[i].x;
-            float dy = centerY - _cellPool[i].y;
+            primaryClusterId = _cellPool[i].clusterId;
+            targetX = _cellPool[i].x;
+            targetY = _cellPool[i].y;
+            break;
+        }
+    }
+    debugPrint(DebugFeature::SCENES, "Applying Recall Pulse to unbonded cells (and secondary clusters).");
+    for (int i = 0; i < MAX_PROTO_CELLS; ++i)
+    {
+        if (!_cellPool[i].active)
+            continue;
+        bool isUnbonded = (_cellPool[i].clusterId == -1);
+        bool isSecondaryCluster = (primaryClusterId != -1 && _cellPool[i].clusterId != -1 && _cellPool[i].clusterId != primaryClusterId);
+        if (isUnbonded || isSecondaryCluster)
+        {
+            float dx = targetX - _cellPool[i].x;
+            float dy = targetY - _cellPool[i].y;
             float distSq = dx * dx + dy * dy;
             if (distSq > 0.01f)
             {
                 float invDist = TrigUtils::fastInvSqrt(distSq);
-                _cellPool[i].vx += (dx * invDist) * RECALL_PULSE_STRENGTH * (1.0f + (1.0f/invDist) * 0.01f);
-                _cellPool[i].vy += (dy * invDist) * RECALL_PULSE_STRENGTH * (1.0f + (1.0f/invDist) * 0.01f);
+                float strength = isSecondaryCluster ? (RECALL_PULSE_STRENGTH * 0.7f) : RECALL_PULSE_STRENGTH;
+                float scale = strength * (1.0f + (1.0f / invDist) * 0.01f);
+                _cellPool[i].vx += (dx * invDist) * scale;
+                _cellPool[i].vy += (dy * invDist) * scale;
             }
         }
     }

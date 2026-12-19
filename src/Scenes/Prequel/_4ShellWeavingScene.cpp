@@ -4,7 +4,6 @@
 #include "InputManager.h"
 #include "Renderer.h"
 #include "GameStats.h"
-#include "SerialForwarder.h"
 #include "Localization.h"
 #include "../../Helper/EffectsManager.h"
 #include "../../DebugUtils.h"
@@ -31,8 +30,10 @@ void _4ShellWeavingScene::onSceneInit()
 
 void _4ShellWeavingScene::registerSceneInputs()
 {
-    registerDualEvents(EDGE_Button::LEFT, EDGE_Button::UP, {EDGE_Event::PRESS, EDGE_Event::CLICK}, [this]() { onButtonLeftPress(); }, DLG_KEY_UP);
-    registerDualEvents(EDGE_Button::RIGHT, EDGE_Button::DOWN, {EDGE_Event::PRESS, EDGE_Event::CLICK}, [this]() { onButtonRightPress(); }, DLG_KEY_DOWN);
+    registerDualInput(EDGE_Button::LEFT, EDGE_Button::UP, EDGE_Event::PRESS, [this]() { onButtonLeftPress(); }, DLG_KEY_UP);
+    registerDualInput(EDGE_Button::LEFT, EDGE_Button::UP, EDGE_Event::RELEASE, [this]() { onButtonLeftRelease(); }, DLG_KEY_NONE);
+    registerDualInput(EDGE_Button::RIGHT, EDGE_Button::DOWN, EDGE_Event::PRESS, [this]() { onButtonRightPress(); }, DLG_KEY_DOWN);
+    registerDualInput(EDGE_Button::RIGHT, EDGE_Button::DOWN, EDGE_Event::RELEASE, [this]() { onButtonRightRelease(); }, DLG_KEY_NONE);
     registerInput(EDGE_Button::OK, EDGE_Event::CLICK, [this]() { this->onButtonOkClick(); }, DLG_KEY_OK);
     registerCancelLongPress();
 }
@@ -45,13 +46,16 @@ void _4ShellWeavingScene::onSceneEnter()
     _successfulWeaveTime = 0;
 
     _collectorX = _gameContext->renderer->getWidth() / 2;
+    _holdMoveAccum = 0.0f;
+    _movingLeft = false;
+    _movingRight = false;
 
     for (int i = 0; i < MAX_FRAGMENTS; ++i)
     {
         _fragments[i].active = false;
     }
     _lastFragmentSpawnTime = millis();
-    _nextFragmentSpawnInterval = 1500 + random(0, 1000);
+    _nextFragmentSpawnInterval = 1500 + _gameContext->rng.next(1000u);
     setupNewPattern();
     resetSlots();
     showInstructionLines({
@@ -64,12 +68,18 @@ void _4ShellWeavingScene::onSceneEnter()
 
 void _4ShellWeavingScene::onSceneExit()
 {
+    _holdMoveAccum = 0.0f;
+    _movingLeft = false;
+    _movingRight = false;
     debugPrint(DebugFeature::SCENES, "_4ShellWeavingScene::onExit");
 }
 
 void _4ShellWeavingScene::onSceneUpdate(unsigned long deltaTime)
 {
     unsigned long currentTime = millis();
+
+    if (getDialogBox())
+        getDialogBox()->update(currentTime);
 
     if (!_instructionsShown)
         return;
@@ -91,12 +101,29 @@ void _4ShellWeavingScene::onSceneUpdate(unsigned long deltaTime)
         setupNewPattern();
         resetSlots();
     }
-    updateFragments(currentTime);
+    float dtFactor = (deltaTime > 0) ? std::min(static_cast<float>(deltaTime) / 33.333332f, 3.0f) : 1.0f;
+    if (_movingLeft && !_movingRight)
+    {
+        _holdMoveAccum -= static_cast<float>(COLLECTOR_HOLD_SPEED) * dtFactor;
+        int step = static_cast<int>(_holdMoveAccum);
+        if (step != 0) { moveCollector(step); _holdMoveAccum -= static_cast<float>(step); }
+    }
+    else if (_movingRight && !_movingLeft)
+    {
+        _holdMoveAccum += static_cast<float>(COLLECTOR_HOLD_SPEED) * dtFactor;
+        int step = static_cast<int>(_holdMoveAccum);
+        if (step != 0) { moveCollector(step); _holdMoveAccum -= static_cast<float>(step); }
+    }
+    else
+    {
+        _holdMoveAccum = 0.0f;
+    }
+    updateFragments(currentTime, dtFactor);
     if (currentTime - _lastFragmentSpawnTime >= _nextFragmentSpawnInterval)
     {
         spawnFragment();
         _lastFragmentSpawnTime = currentTime;
-        _nextFragmentSpawnInterval = 1200 + random(0, 1600);
+        _nextFragmentSpawnInterval = 1200 + _gameContext->rng.next(1600u);
     }
 }
 
@@ -135,23 +162,41 @@ void _4ShellWeavingScene::onSceneDraw(Renderer &renderer)
     }
 }
 
+void _4ShellWeavingScene::moveCollector(int deltaX)
+{
+    _collectorX += deltaX;
+    if (_collectorX < 0)
+        _collectorX = 0;
+    if (_gameContext && _gameContext->renderer)
+    {
+        int maxX = _gameContext->renderer->getWidth() - COLLECTOR_WIDTH;
+        if (_collectorX > maxX)
+            _collectorX = maxX;
+    }
+}
 void _4ShellWeavingScene::onButtonLeftPress()
 {
     if (!_instructionsShown || _successfulWeaveTime > 0)
         return;
-    _collectorX -= COLLECTOR_SPEED;
-    if (_gameContext && _gameContext->renderer && _collectorX < 0)
-        _collectorX = 0;
+    _movingLeft = true;
+    moveCollector(-COLLECTOR_SPEED);
+}
+void _4ShellWeavingScene::onButtonLeftRelease()
+{
+    _movingLeft = false;
+    _holdMoveAccum = 0.0f;
 }
 void _4ShellWeavingScene::onButtonRightPress()
 {
     if (!_instructionsShown || _successfulWeaveTime > 0)
         return;
-    _collectorX += COLLECTOR_SPEED;
-    if (_gameContext && _gameContext->renderer && _collectorX > _gameContext->renderer->getWidth() - COLLECTOR_WIDTH)
-    {
-        _collectorX = _gameContext->renderer->getWidth() - COLLECTOR_WIDTH;
-    }
+    _movingRight = true;
+    moveCollector(COLLECTOR_SPEED);
+}
+void _4ShellWeavingScene::onButtonRightRelease()
+{
+    _movingRight = false;
+    _holdMoveAccum = 0.0f;
 }
 void _4ShellWeavingScene::onButtonOkClick()
 {
@@ -177,21 +222,21 @@ void _4ShellWeavingScene::spawnFragment()
         return;
     ShellFragment &frag = _fragments[availableSlot];
     frag.active = true;
-    frag.x = random(0, r.getWidth() - 5);
+    FastRNG& rng = _gameContext->rng;
+    frag.x = static_cast<float>(rng.next(0, r.getWidth() - 5));
     frag.y = 0;
-    // FASTER FRAGMENT FALL SPEED (was 0.3f + random(0,41))
-    frag.vy = 1.5f + (float)random(0, 100) / 100.0f; 
-    frag.type = static_cast<ShellFragmentType>(random(1, (int)ShellFragmentType::_TYPE_COUNT));
+    frag.vy = FRAG_FALL_BASE_SPEED + rng.nextFloat() * FRAG_FALL_EXTRA_SPEED;
+    frag.type = static_cast<ShellFragmentType>(rng.next(1, (int)ShellFragmentType::_TYPE_COUNT));
     frag.displayChar = getCharForFragmentType(frag.type);
 }
-void _4ShellWeavingScene::updateFragments(unsigned long currentTime)
+void _4ShellWeavingScene::updateFragments(unsigned long /*currentTime*/, float dtFactor)
 {
     int screenHeight = _gameContext->renderer->getHeight();
     for (int i = 0; i < MAX_FRAGMENTS; ++i)
     {
         if (_fragments[i].active)
         {
-            _fragments[i].y += _fragments[i].vy;
+            _fragments[i].y += _fragments[i].vy * dtFactor;
             if (_fragments[i].y > screenHeight)
             {
                 _fragments[i].active = false;
@@ -208,8 +253,11 @@ void _4ShellWeavingScene::checkCollection()
     {
         if (_fragments[i].active)
         {
-            bool xMatch = (_fragments[i].x >= _collectorX - 2 && _fragments[i].x <= _collectorX + COLLECTOR_WIDTH + 2);
-            bool yMatch = (_fragments[i].y >= collectorCatchY - COLLECTION_RADIUS && _fragments[i].y <= collectorCatchY + COLLECTION_RADIUS / 2.0f);
+            float fragCenterX = _fragments[i].x + FRAGMENT_GLYPH_HALF_WIDTH;
+            bool xMatch = (fragCenterX >= static_cast<float>(_collectorX) - COLLECTION_X_MARGIN &&
+                           fragCenterX <= static_cast<float>(_collectorX + COLLECTOR_WIDTH) + COLLECTION_X_MARGIN);
+            bool yMatch = (_fragments[i].y >= static_cast<float>(collectorCatchY - COLLECTION_WINDOW_TOP) &&
+                           _fragments[i].y <= static_cast<float>(collectorCatchY + COLLECTION_WINDOW_BOTTOM));
             if (xMatch && yMatch)
             {
                 if (_currentSlotIndex < PATTERN_LENGTH && _currentSlots[_currentSlotIndex] == ShellFragmentType::NONE)
@@ -247,7 +295,7 @@ void _4ShellWeavingScene::setupNewPattern()
     char patternBuf[PATTERN_LENGTH + 1];
     for (int i = 0; i < PATTERN_LENGTH; ++i)
     {
-        _targetPattern[i] = static_cast<ShellFragmentType>(random(1, (int)ShellFragmentType::_TYPE_COUNT));
+        _targetPattern[i] = static_cast<ShellFragmentType>(_gameContext->rng.next(1, (int)ShellFragmentType::_TYPE_COUNT));
         patternBuf[i] = getCharForFragmentType(_targetPattern[i]);
     }
     patternBuf[PATTERN_LENGTH] = '\0';

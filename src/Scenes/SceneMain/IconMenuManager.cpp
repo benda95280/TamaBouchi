@@ -9,7 +9,6 @@
 #include "../../Graphics.h" 
 #include <U8g2lib.h>
 #include <Arduino.h>
-#include "SerialForwarder.h"
 
 // Define our 8x8 UI icons properly (1bpp) so they don't use the massive 32x32 RLE action sprites
 static const GraphicAssetData Asset_UI_Stats(icon_stats, 8, 8, ONE_BPP);
@@ -18,8 +17,6 @@ static const GraphicAssetData Asset_UI_Actions(icon_actions, 8, 8, ONE_BPP);
 static const GraphicAssetData Asset_UI_Sleep(icon_placeholder_4, 8, 8, ONE_BPP);
 static const GraphicAssetData Asset_UI_Dummy1(icon_placeholder_1, 8, 8, ONE_BPP);
 static const GraphicAssetData Asset_UI_Dummy2(icon_placeholder_2, 8, 8, ONE_BPP);
-
-extern SerialForwarder* forwardedSerial_ptr; 
 
 IconMenuManager::IconMenuManager() :
     _renderer(nullptr),
@@ -199,7 +196,7 @@ IconAction IconMenuManager::handleInput(MenuInputKey key) {
 void IconMenuManager::drawSelectionBoxForIcon(const IconInfo& icon, int menuBaseScreenY) { 
     if (!_renderer) return;
     int iconScreenX = icon.x;
-    int iconScreenY = menuBaseScreenY + icon.y; 
+    int iconScreenY = menuBaseScreenY - _renderer->getYOffset() + icon.y; 
 
     if (iconScreenX != -1 && iconScreenY != -1) { 
         int selectorX = iconScreenX - (SELECTOR_SIZE - ICON_WIDTH) / 2; 

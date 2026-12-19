@@ -4,7 +4,7 @@
 class BenchPage3_MathRange : public IBenchmarkPage {
 public:
     const char* getTitle() const override { return "4/8: MATH & FASTRANGE"; }
-    const char* getConsoleHeader() const override { return "[4/8: MATH & FASTRANGE]"; }
+    const char* getConsoleHeader() const override { return "MATH & FASTRANGE"; }
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }
     size_t getResultCount() const override { return _results.size(); }

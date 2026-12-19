@@ -59,8 +59,11 @@ private:
     
     // Constellation data
     uint32_t _currentGeneratedDay = 0xFFFFFFFF;
-    std::array<int, 3> _chosenConstellationIndices;
-    std::array<Rect, 3> _constellationPositions;
+    static constexpr size_t MAX_CONSTELLATIONS = 3;
+    static constexpr size_t MAX_CONSTELLATION_POINTS = 5;
+    std::array<int, MAX_CONSTELLATIONS> _chosenConstellationIndices;
+    std::array<Rect, MAX_CONSTELLATIONS> _constellationPositions;
+    std::array<std::array<float, MAX_CONSTELLATION_POINTS>, MAX_CONSTELLATIONS> _constellationNodePersistence{};
     uint8_t _chosenConstellationCount = 0;
     std::array<ConstellationPoint, 30> _stars; // Pre-calculated star positions
     uint8_t _starCount = 0;
@@ -90,6 +93,7 @@ private:
     static constexpr uint8_t SUN_RAY_COUNT = 8;
     std::array<SunRaySegment, SUN_RAY_COUNT> _cachedSunRays{};
     bool _sunRaysCacheValid = false;
+    bool _cachedRaysIsSunny = false;
     int _cachedRaysSunX = 0;
     int _cachedRaysSunY = 0;
     float _cachedRaysPhase = 0.0f;

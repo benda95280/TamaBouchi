@@ -37,6 +37,10 @@
 #include "Pages/BenchPage26_ScanlineAndDither.h"
 #include "Pages/BenchPage27_LotA_Render.h"
 #include "Pages/BenchPage28_LotA_MasksMath.h"
+#include "Pages/BenchPage29_RngCompare.h"
+#include "Pages/BenchPage30_PrequelHotPaths.h"
+#include "Pages/BenchPage31_AuditOpts.h"
+#include "Pages/BenchPage32_BgCacheOpts.h"
 
 class BenchmarkScene : public BaseGameScene {
 public:
@@ -51,7 +55,7 @@ public:
     void registerSceneInputs() override;
 
 private:
-    static constexpr int TOTAL_PAGES = 29;
+    static constexpr int TOTAL_PAGES = 33;
     int _currentPage = 0;
 
     BenchmarkTestData _testData;
@@ -85,6 +89,10 @@ private:
     BenchPage26_ScanlineAndDither _page26;
     BenchPage27_LotA_Render       _page27;
     BenchPage28_LotA_MasksMath    _page28;
+    BenchPage29_RngCompare        _page29;
+    BenchPage30_PrequelHotPaths   _page30;
+    BenchPage31_AuditOpts         _page31;
+    BenchPage32_BgCacheOpts       _page32;
 
     std::array<IBenchmarkPage*, TOTAL_PAGES> _pages;
 

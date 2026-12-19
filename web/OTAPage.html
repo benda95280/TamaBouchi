@@ -98,7 +98,7 @@ form.addEventListener('submit', function(e) {
           xhr.open('POST', '/update', true);
           startPolling(); 
           xhr.onload = function() {
-            if (xhr.status === 200) {
+            if (xhr.status === 200 && xhr.responseText === 'OTA_SUCCESS') {
                clearInterval(pollTimer);
                pBar.style.width = '100%'; pBar.textContent = '100%';
                waitForReboot();

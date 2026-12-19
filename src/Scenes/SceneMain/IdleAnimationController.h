@@ -2,7 +2,7 @@
 #define IDLE_ANIMATION_CONTROLLER_H
 #include <memory>
 #include "../../Animator.h"                   // Needs Animator definition
-#include "../../character/CharacterManager.h" // Needs CharacterManager definition
+#include "../../Character/CharacterManager.h" // Needs CharacterManager definition
 #include "../../Helper/PathGenerator.h"       // Needs PathGenerator definition
 #include "Renderer.h"                         // Needs Renderer definition
 #include "../../DebugUtils.h"

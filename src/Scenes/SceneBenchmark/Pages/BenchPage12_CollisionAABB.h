@@ -4,7 +4,7 @@
 class BenchPage12_CollisionAABB : public IBenchmarkPage {
 public:
     const char* getTitle() const override { return "13/16: AABB COLLISION"; }
-    const char* getConsoleHeader() const override { return "[13/16: AABB COLLISION DETECTION]"; }
+    const char* getConsoleHeader() const override { return "AABB COLLISION DETECTION"; }
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }
     size_t getResultCount() const override { return _results.size(); }

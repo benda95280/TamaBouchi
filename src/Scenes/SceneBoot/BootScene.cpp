@@ -3,8 +3,6 @@
 #include "Renderer.h"
 #include <U8g2lib.h>
 #include <Arduino.h> 
-#include "SerialForwarder.h"
-#include "GameStats.h" 
 #include "Localization.h" 
 #include "../../Helper/EffectsManager.h" 
 #include "../../DebugUtils.h"
@@ -56,8 +54,8 @@ void BootScene::onSceneInit() {
     _transitionRequested = false; 
     memset(pawPositions, 0, sizeof(pawPositions));
 
-    // Add entropy by mixing the pseudo-RNG with system timers and floating analog noise
-    uint32_t seed = esp_random() ^ micros() ^ analogRead(PHYSICAL_UP_BUTTON_PIN);
+    // Mix hardware RNG with boot microsecond timer (avoids pulling in esp_adc for analogRead)
+    uint32_t seed = esp_random() ^ micros();
     randomSeed(seed);
     if (_gameContext) {
         _gameContext->rng.seed(seed);
@@ -128,8 +126,8 @@ void BootScene::onSceneUpdate(unsigned long deltaTime) {
              int screenHeight = _gameContext->renderer->getHeight(); 
             int x = 0, y = 0;
             for(int tries = 0; tries < PAW_OVERLAP_CHECK_TRIES; ++tries) {
-                x = random(0, screenWidth - PAW_WIDTH);
-                y = random(0, screenHeight - PAW_HEIGHT - 16); 
+                x = _gameContext->rng.next(0, screenWidth - PAW_WIDTH);
+                y = _gameContext->rng.next(0, screenHeight - PAW_HEIGHT - 16); 
                 if (!checkOverlap(x, y)) { break; }
             }
             pawPositions[pawsDrawn].x = x;

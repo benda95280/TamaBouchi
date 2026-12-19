@@ -85,15 +85,10 @@ void ParticleSystem::spawnAbsorbEffect(float targetX, float targetY, float sourc
         float angle, speed;
         unsigned long lifetime;
 
-        if (_rng) {
-            angle = angleToTarget + _rng->next(-45, 46) * DEG_TO_RAD_F;
-            speed = 0.7f + _rng->nextFloat(0.0f, 0.51f);
-            lifetime = 180 + _rng->next(0, 121);
-        } else {
-            angle = angleToTarget + random(-45, 46) * DEG_TO_RAD_F;
-            speed = 0.7f + (random(0, 51) / 100.0f);
-            lifetime = 180 + random(0, 121);
-        }
+        FastRNG& rng = _rng ? *_rng : FastRNG::fallback();
+        angle = angleToTarget + rng.next(-45, 46) * DEG_TO_RAD_F;
+        speed = 0.7f + rng.nextFloat(0.0f, 0.51f);
+        lifetime = 180 + rng.next(0, 121);
 
         float vx = TrigUtils::fastCos(angle) * speed;
         float vy = TrigUtils::fastSin(angle) * speed;

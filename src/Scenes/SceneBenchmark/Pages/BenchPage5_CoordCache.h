@@ -4,7 +4,7 @@
 class BenchPage5_CoordCache : public IBenchmarkPage {
 public:
     const char* getTitle() const override { return "6/8: COORD & CACHE MATH"; }
-    const char* getConsoleHeader() const override { return "[6/8: COORD & CACHE MATH]"; }
+    const char* getConsoleHeader() const override { return "COORD & CACHE MATH"; }
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }
     size_t getResultCount() const override { return _results.size(); }

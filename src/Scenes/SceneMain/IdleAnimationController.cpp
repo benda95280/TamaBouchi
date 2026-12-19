@@ -49,38 +49,23 @@ void IdleAnimationController::startRandomIdleAnimation(unsigned long currentTime
     }
     reset(); // Ensure clean state
 
-    int choice = _rng ? _rng->next(0, 3) : random(0, 3); // 0 for Snooze, 1 for Lean, 2 for Path
+    int choice = (_rng ? *_rng : FastRNG::fallback()).next(0, 3); // 0 for Snooze, 1 for Lean, 2 for Path
     debugPrintf(DebugFeature::SCENES, "IdleAnimController: Random choice for idle anim: %d\r\n", choice);
 
-    bool success = false;
-    switch (choice)
-    {
-    case 0:
-        success = triggerSnoozeAnimation(currentTime, targetX, targetY);
-        break;
-    case 1:
-        success = triggerLeanAnimation(currentTime, targetX, targetY);
-        break;
-    case 2:
-        success = triggerPathAnimation(currentTime);
-        break;
-    }
+    auto tryStartAnim = [&](int idx) {
+        switch (idx) {
+        case 0: return triggerSnoozeAnimation(currentTime, targetX, targetY);
+        case 1: return triggerLeanAnimation(currentTime, targetX, targetY);
+        case 2: return triggerPathAnimation(currentTime);
+        default: return false;
+        }
+    };
+
+    bool success = tryStartAnim(choice);
     if (!success)
     {
         debugPrint(DebugFeature::SCENES, "IdleAnimController: Failed to start chosen random animation. Trying another...");
-        int fallbackChoice = (choice + 1) % 3;
-        switch (fallbackChoice)
-        {
-        case 0:
-            success = triggerSnoozeAnimation(currentTime, targetX, targetY);
-            break;
-        case 1:
-            success = triggerLeanAnimation(currentTime, targetX, targetY);
-            break;
-        case 2:
-            success = triggerPathAnimation(currentTime);
-            break;
-        }
+        success = tryStartAnim((choice + 1) % 3);
         if (!success)
         {
             debugPrint(DebugFeature::SCENES, "IdleAnimController: Fallback animation also failed to start.");
@@ -124,16 +109,12 @@ bool IdleAnimationController::triggerLeanAnimation(unsigned long currentTime, in
         return false;
     }
 
-    int leanDirection = (_rng ? (_rng->next(0, 2) == 0) : (random(0, 2) == 0)) ? -1 : 1;
-    int leanOffsetX = leanDirection * (_rng ? _rng->next(2, MAX_LEAN_OFFSET_X + 1) : random(2, MAX_LEAN_OFFSET_X + 1));
-    float leanAngle;
-    if (_rng) {
-        leanAngle = static_cast<float>(leanDirection * (_rng->next(50, static_cast<int>(MAX_LEAN_ANGLE * 10) + 1)) / 10.0f);
-    } else {
-        leanAngle = static_cast<float>(leanDirection * (random(50, static_cast<int>(MAX_LEAN_ANGLE * 10) + 1)) / 10.0f);
-    }
+    FastRNG& rng = _rng ? *_rng : FastRNG::fallback();
+    int leanDirection = (rng.next(0, 2) == 0) ? -1 : 1;
+    int leanOffsetX = leanDirection * rng.next(2, MAX_LEAN_OFFSET_X + 1);
+    float leanAngle = static_cast<float>(leanDirection * rng.next(50, static_cast<int>(MAX_LEAN_ANGLE * 10) + 1)) / 10.0f;
 
-    const GraphicAssetData* asset = (_rng ? (_rng->next(0, 2) == 0) : (random(0, 2) == 0))
+    const GraphicAssetData* asset = (rng.next(0, 2) == 0)
                          ? _characterManager->getGraphicAssetDataPtr(GraphicType::SNOOZE_1)
                          : _characterManager->getGraphicAssetDataPtr(GraphicType::SNOOZE_2);
 
@@ -184,7 +165,7 @@ bool IdleAnimationController::triggerPathAnimation(unsigned long currentTime)
     }
     debugPrintf(DebugFeature::SCENES, "IdleAnimCtrl: Triggering dynamic PATH animation (%d points, est duration %lu ms).\r\n", (int)generatedPath.size(), estimatedDuration);
 
-    int spriteChoice = _rng ? _rng->next(0, 3) : random(0, 3);
+    int spriteChoice = (_rng ? *_rng : FastRNG::fallback()).next(0, 3);
     const GraphicAssetData* spriteAsset = nullptr;
     GraphicType spriteTypeToLoad;
     switch (spriteChoice)

@@ -89,7 +89,7 @@ private:
     void performGridAction(GridAction action);           
     void updateHoveredItemName();                        
     StringKey getActionNameKey(GridAction action);
-    void applyMedicine(GameStats* gs, const char* logName, bool canCure, uint8_t healthGain,
+    bool applyMedicine(GameStats* gs, const char* logName, bool canCure, uint8_t healthGain,
                        uint8_t happinessGain, const char* curedMsg, const char* curedLog);       
 
     void doCleaningDouche(GameStats* gs);
@@ -98,11 +98,11 @@ private:
     void doCleaningPapier(GameStats* gs);
     void doCleaningDentifrice(GameStats* gs);
     void doCleaningServiette(GameStats* gs);
-    void doMedicineFiole(GameStats* gs);
-    void doMedicineSeringue(GameStats* gs);
+    bool doMedicineFiole(GameStats* gs);
+    bool doMedicineSeringue(GameStats* gs);
     void doMedicinePansement(GameStats* gs);
     void doMedicineBandage(GameStats* gs);
-    void doMedicineGelule(GameStats* gs);
+    bool doMedicineGelule(GameStats* gs);
     void doMedicineThermometre(GameStats* gs);
 
     void onNavLeft();

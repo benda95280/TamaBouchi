@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <esp_random.h>
 
 /**
  * @brief A fast pseudo-random number generator using Xorshift algorithm.
@@ -68,5 +69,14 @@ public:
      */
     inline void seed(uint32_t seed) {
         _state = (seed == 0 ? 0x12345678 : seed);
+    }
+
+    /**
+     * @brief Shared fallback instance for components constructed without an injected GameContext::rng.
+     * Seeded once on first use from hardware entropy (esp_random()).
+     */
+    [[nodiscard]] static inline FastRNG& fallback() {
+        static FastRNG instance(esp_random() ^ 0x9E3779B9u);
+        return instance;
     }
 };

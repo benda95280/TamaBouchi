@@ -10,7 +10,7 @@ public:
     void setSerialForwarder(SerialForwarder* sf) { _serial = sf; }
 
     const char* getTitle() const override { return "P23: SER BURST"; }
-    const char* getConsoleHeader() const override { return "=== PAGE 23: SERIALFORWARDER BURST & DROP TEST ==="; }
+    const char* getConsoleHeader() const override { return "SERIALFORWARDER BURST & DROP TEST"; }
 
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }

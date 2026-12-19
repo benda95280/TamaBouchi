@@ -18,7 +18,6 @@
 #include "../../Helper/NoiseCache.h"
 #include "../../GlobalMappings.h"
 #include <memory>
-#include <vector>
 
 // Forward Declarations
 class Renderer;

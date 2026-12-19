@@ -1,7 +1,6 @@
 #include "DebugUtils.h"
 #include "GlobalMappings.h"
 #include <SerialForwarder.h>
-#include <cctype>
 #include <cstring>
 #include <algorithm> // For std::min
 #include <pgmspace.h>
@@ -14,63 +13,55 @@ uint32_t debugFlags = 0xFFFFFFFF;
 uint32_t debugFlags = CRITICAL_DEBUG_FLAGS;
 #endif
 
+#define DEBUG_FEATURE_LIST(X) \
+    X(MASTER) \
+    X(ANIMATOR) \
+    X(GAME_STATS) \
+    X(DIALOG_BOX) \
+    X(PATH_GENERATOR) \
+    X(CHARACTER_MANAGER) \
+    X(SCENES) \
+    X(WIFI_MANAGER) \
+    X(SLEEP_CONTROLLER) \
+    X(HARDWARE_INPUT) \
+    X(SYSTEM) \
+    X(EFFECTS_MANAGER) \
+    X(WEATHER) \
+    X(PARTICLE_SYSTEM) \
+    X(TASK) \
+    X(DEEP_SLEEP) \
+    X(U8G2_WEBSTREAM) \
+    X(EDGE)
+
 struct FeatureEntry {
     std::string_view name;
     DebugFeature feature;
 };
 
-static constexpr FeatureEntry featureMap[] = {
-    {"MASTER",            DebugFeature::MASTER},
-    {"ALL",               DebugFeature::MASTER},
-    {"ANIMATOR",          DebugFeature::ANIMATOR},
-    {"GAME_STATS",        DebugFeature::GAME_STATS},
-    {"DIALOG_BOX",        DebugFeature::DIALOG_BOX},
-    {"PATH_GENERATOR",    DebugFeature::PATH_GENERATOR},
-    {"CHARACTER_MANAGER", DebugFeature::CHARACTER_MANAGER},
-    {"SCENES",            DebugFeature::SCENES},
-    {"WIFI_MANAGER",      DebugFeature::WIFI_MANAGER},
-    {"SLEEP_CONTROLLER",  DebugFeature::SLEEP_CONTROLLER},
-    {"HARDWARE_INPUT",    DebugFeature::HARDWARE_INPUT},
-    {"SYSTEM",            DebugFeature::SYSTEM},
-    {"EFFECTS_MANAGER",   DebugFeature::EFFECTS_MANAGER},
-    {"WEATHER",           DebugFeature::WEATHER},
-    {"PARTICLE_SYSTEM",   DebugFeature::PARTICLE_SYSTEM},
-    {"TASK",              DebugFeature::TASK},
-    {"DEEP_SLEEP",        DebugFeature::DEEP_SLEEP},
-    {"U8G2_WEBSTREAM",    DebugFeature::U8G2_WEBSTREAM},
-    {"STREAMER",          DebugFeature::U8G2_WEBSTREAM},
-    {"EDGE",              DebugFeature::EDGE},
+static constexpr const char* featureNameTable[static_cast<size_t>(DebugFeature::COUNT)] = {
+#define X_NAME(name) #name,
+    DEBUG_FEATURE_LIST(X_NAME)
+#undef X_NAME
 };
 
-static constexpr size_t featureMapSize = sizeof(featureMap) / sizeof(featureMap[0]);
+static constexpr FeatureEntry featureAliases[] = {
+    {"ALL",      DebugFeature::MASTER},
+    {"STREAMER", DebugFeature::U8G2_WEBSTREAM},
+};
 
 static DebugFeature lookupFeature(std::string_view name) {
-    for (size_t i = 0; i < featureMapSize; ++i) {
-        if (GameMath::iequals(name, featureMap[i].name)) return featureMap[i].feature;
+    for (size_t i = 0; i < static_cast<size_t>(DebugFeature::COUNT); ++i) {
+        if (GameMath::iequals(name, featureNameTable[i])) {
+            return static_cast<DebugFeature>(i);
+        }
+    }
+    for (const auto& alias : featureAliases) {
+        if (GameMath::iequals(name, alias.name)) {
+            return alias.feature;
+        }
     }
     return DebugFeature::COUNT;
 }
-
-static constexpr const char* featureNameTable[static_cast<size_t>(DebugFeature::COUNT)] = {
-    "MASTER",            // MASTER = 0
-    "ANIMATOR",          // ANIMATOR = 1
-    "GAME_STATS",        // GAME_STATS = 2
-    "DIALOG_BOX",        // DIALOG_BOX = 3
-    "PATH_GENERATOR",    // PATH_GENERATOR = 4
-    "CHARACTER_MANAGER", // CHARACTER_MANAGER = 5
-    "SCENES",            // SCENES = 6
-    "WIFI_MANAGER",      // WIFI_MANAGER = 7
-    "SLEEP_CONTROLLER",  // SLEEP_CONTROLLER = 8
-    "HARDWARE_INPUT",    // HARDWARE_INPUT = 9
-    "SYSTEM",            // SYSTEM = 10
-    "EFFECTS_MANAGER",   // EFFECTS_MANAGER = 11
-    "WEATHER",           // WEATHER = 12
-    "PARTICLE_SYSTEM",   // PARTICLE_SYSTEM = 13
-    "TASK",              // TASK = 14
-    "DEEP_SLEEP",        // DEEP_SLEEP = 15
-    "U8G2_WEBSTREAM",    // U8G2_WEBSTREAM = 16
-    "EDGE",              // EDGE = 17
-};
 
 static const char* getFeatureName(DebugFeature feature) {
     size_t idx = static_cast<size_t>(feature);
@@ -121,75 +112,41 @@ void debugPrint(DebugFeature feature, std::string_view message) {
     }
 }
 
-void debugPrintf(DebugFeature feature, const char* format, ...) {
-    if (isDebugEnabled(feature) && forwardedSerial_ptr != nullptr) {
-        const char* featName = getFeatureName(feature);
-        
-        char fullMsg[256];
+static void vdebugPrintf(DebugFeature feature, const char* format, va_list args) {
+    if (!format || !isDebugEnabled(feature) || forwardedSerial_ptr == nullptr) return;
+    const char* featName = getFeatureName(feature);
 
-        // 1. Write the prefix first (reserving space for \r\n)
-        int prefixLen = snprintf(fullMsg, sizeof(fullMsg) - 3, "[DEBUG:%s] ", featName);
+    char fullMsg[256];
+    int prefixLen = snprintf(fullMsg, sizeof(fullMsg) - 3, "[DEBUG:%s] ", featName);
+    if (prefixLen < 0) prefixLen = 0;
 
-        // 2. Append the variadic arguments directly into the remaining space
-        va_list args;
-        va_start(args, format);
-        int len = prefixLen;
-        if (prefixLen > 0 && prefixLen < (int)sizeof(fullMsg) - 3) {
-            len += vsnprintf(fullMsg + prefixLen, sizeof(fullMsg) - prefixLen - 3, format, args);
-        }
-        va_end(args);
-        
-        enforceLineEndingAndSend(fullMsg, len, sizeof(fullMsg));
+    int len = prefixLen;
+    if (prefixLen < static_cast<int>(sizeof(fullMsg) - 3)) {
+        int written = vsnprintf(fullMsg + prefixLen, sizeof(fullMsg) - prefixLen - 3, format, args);
+        if (written > 0) len += written;
     }
+    enforceLineEndingAndSend(fullMsg, len, sizeof(fullMsg));
+}
+
+void debugPrintf(DebugFeature feature, const char* format, ...) {
+    if (!format || !isDebugEnabled(feature) || forwardedSerial_ptr == nullptr) return;
+    va_list args;
+    va_start(args, format);
+    vdebugPrintf(feature, format, args);
+    va_end(args);
 }
 
 void debugPrint_P(DebugFeature feature, const char* pgmMessage) {
-    if (pgmMessage && isDebugEnabled(feature) && forwardedSerial_ptr != nullptr) {
-        const char* featName = getFeatureName(feature);
-        
-        // Assemble FULL string before calling write() to prevent interleaving
-        char fullMsg[256];
-        int prefixLen = snprintf(fullMsg, sizeof(fullMsg) - 3, "[DEBUG:%s] ", featName);
-        if (prefixLen < 0) prefixLen = 0;
-        if (prefixLen > static_cast<int>(sizeof(fullMsg) - 4)) prefixLen = static_cast<int>(sizeof(fullMsg) - 4);
-        
-        // Copy PROGMEM string to RAM buffer
-        int i = 0;
-        while (i < static_cast<int>(sizeof(fullMsg)) - prefixLen - 4) {
-            char c = pgm_read_byte(&pgmMessage[i]);
-            if (c == '\0') break;
-            fullMsg[prefixLen + i] = c;
-            i++;
-        }
-        int len = prefixLen + i;
-        fullMsg[len] = '\0';
-        
-        enforceLineEndingAndSend(fullMsg, len, sizeof(fullMsg));
-    }
+    // ESP32 flash/PSTR is memory-mapped; no byte-by-byte pgm_read_byte copy needed.
+    if (pgmMessage) debugPrint(feature, std::string_view(pgmMessage));
 }
 
 void debugPrintf_P(DebugFeature feature, const char* pgmFormat, ...) {
-    if (pgmFormat && isDebugEnabled(feature) && forwardedSerial_ptr != nullptr) {
-        const char* featName = getFeatureName(feature);
-        
-        char fullMsg[256];
-
-        // 1. Write the prefix first
-        int prefixLen = snprintf(fullMsg, sizeof(fullMsg) - 3, "[DEBUG:%s] ", featName);
-        if (prefixLen < 0) prefixLen = 0;
-
-        // 2. Append variadic arguments directly (ESP32 flash / PSTR is memory-mapped, no RAM copy needed)
-        va_list args;
-        va_start(args, pgmFormat);
-        int len = prefixLen;
-        if (prefixLen < static_cast<int>(sizeof(fullMsg) - 3)) {
-            int written = vsnprintf(fullMsg + prefixLen, sizeof(fullMsg) - prefixLen - 3, pgmFormat, args);
-            if (written > 0) len += written;
-        }
-        va_end(args);
-        
-        enforceLineEndingAndSend(fullMsg, len, sizeof(fullMsg));
-    }
+    if (!pgmFormat || !isDebugEnabled(feature) || forwardedSerial_ptr == nullptr) return;
+    va_list args;
+    va_start(args, pgmFormat);
+    vdebugPrintf(feature, pgmFormat, args);
+    va_end(args);
 }
 
 bool setDebugFlag(std::string_view feature, bool value) {
@@ -205,13 +162,20 @@ bool setDebugFlag(std::string_view feature, bool value) {
 
 void printDebugConfig(Print& p) {
     p.println("Debug Configuration:");
-    for (size_t i = 0; i < featureMapSize; ++i) {
-        if (featureMap[i].name == "ALL") continue;
-        bool on = (debugFlags & (1UL << static_cast<uint8_t>(featureMap[i].feature))) != 0;
-        p.print(featureMap[i].name.data());
+    for (size_t i = 0; i < static_cast<size_t>(DebugFeature::COUNT); ++i) {
+        bool on = (debugFlags & (1UL << i)) != 0;
+        p.print(featureNameTable[i]);
         p.print(": ");
         p.println(on ? "ON" : "OFF");
     }
+}
+
+size_t getDebugFeatureCount() {
+    return static_cast<size_t>(DebugFeature::COUNT);
+}
+
+const char* getDebugFeatureName(size_t index) {
+    return (index < static_cast<size_t>(DebugFeature::COUNT)) ? featureNameTable[index] : nullptr;
 }
 
 void logSystemError(const char* severity, DebugFeature feature, const char* message, const char* file, int line) {
@@ -227,4 +191,13 @@ void logSystemError(const char* severity, DebugFeature feature, const char* mess
         static_cast<unsigned long>(ESP.getFreeHeap()), static_cast<unsigned long>(ESP.getMinFreeHeap()));
         
     enforceLineEndingAndSend(fullMsg, len, sizeof(fullMsg));
+}
+
+void logSystemErrorAction(const char* message) {
+    if (!message) return;
+    if (forwardedSerial_ptr) {
+        forwardedSerial_ptr->println(message);
+    } else if (Serial) {
+        Serial.println(message);
+    }
 }

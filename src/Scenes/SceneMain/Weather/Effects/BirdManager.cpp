@@ -33,11 +33,7 @@ void BirdManager::init(unsigned long currentTime)
                   { b.active = false; });
     _lastBirdSpawnCheckTime = currentTime;
     
-    if (_rng) {
-        _nextBirdSpawnInterval = _rng->next(MIN_BIRD_SPAWN_INTERVAL_MS, MAX_BIRD_SPAWN_INTERVAL_MS + 1);
-    } else {
-        _nextBirdSpawnInterval = random(MIN_BIRD_SPAWN_INTERVAL_MS, MAX_BIRD_SPAWN_INTERVAL_MS + 1);
-    }
+    _nextBirdSpawnInterval = (_rng ? *_rng : FastRNG::fallback()).next(MIN_BIRD_SPAWN_INTERVAL_MS, MAX_BIRD_SPAWN_INTERVAL_MS + 1);
 
     _isActive = false; // Start inactive, WeatherManager will activate
     _lastUpdateTime = currentTime;
@@ -65,11 +61,8 @@ void BirdManager::setActive(bool active, const char* reason)
     {
         // Reset spawn timer when activated to potentially spawn birds sooner
         _lastBirdSpawnCheckTime = millis();
-        if (_rng) {
-            _nextBirdSpawnInterval = _rng->next(MIN_BIRD_SPAWN_INTERVAL_MS, MAX_BIRD_SPAWN_INTERVAL_MS + 1) / 2;
-        } else {
-            _nextBirdSpawnInterval = random(MIN_BIRD_SPAWN_INTERVAL_MS, MAX_BIRD_SPAWN_INTERVAL_MS + 1) / 2; // Shorter initial interval
-        }
+        FastRNG& rng = _rng ? *_rng : FastRNG::fallback();
+        _nextBirdSpawnInterval = rng.next(MIN_BIRD_SPAWN_INTERVAL_MS, MAX_BIRD_SPAWN_INTERVAL_MS + 1) / 2;
     }
 }
 
@@ -83,7 +76,7 @@ void BirdManager::spawnInternal(int count, unsigned long currentTime) {
     for (int i = 0; i < MAX_BIRDS && spawnedCount < count; ++i) {
         if (!_birds[i].active) {
             resetBird(_birds[i], true);
-            _birds[i].lastFrameChangeTime = currentTime + (_rng ? _rng->next(0, (uint32_t)BIRD_FRAME_DURATION_MS) : random(0, BIRD_FRAME_DURATION_MS));
+            _birds[i].lastFrameChangeTime = currentTime + (_rng ? *_rng : FastRNG::fallback()).next(0, (uint32_t)BIRD_FRAME_DURATION_MS);
             spawnedCount++;
         }
     }
@@ -95,7 +88,7 @@ void BirdManager::spawnBirdsOnDemand(int count) {
 }
 
 void BirdManager::spawnBirds(unsigned long currentTime) {
-    int birdsToSpawn = _rng ? _rng->next(MIN_BIRDS_TO_SPAWN, MAX_BIRDS_TO_SPAWN + 1) : random(MIN_BIRDS_TO_SPAWN, MAX_BIRDS_TO_SPAWN + 1);
+    int birdsToSpawn = (_rng ? *_rng : FastRNG::fallback()).next(MIN_BIRDS_TO_SPAWN, MAX_BIRDS_TO_SPAWN + 1);
     spawnInternal(birdsToSpawn, currentTime);
 }
 
@@ -111,23 +104,14 @@ void BirdManager::resetBird(Bird &bird, bool initialSpawn)
 {
     if (!_renderer) return;
     bird.active = true;
-    if (_rng) {
-        bird.baseY = (float)_rng->next(0, BIRD_SPAWN_Y_MAX + 1);
-        bird.x = (float)(_renderer->getWidth() + _rng->next(5, BIRD_SPRITE_WIDTH * 2));
-        float speedMultiplier = _rng->nextFloat(MIN_BIRD_SPEED_X_FACTOR, MAX_BIRD_SPEED_X_FACTOR);
-        bird.speedX = BASE_BIRD_SPEED_X * speedMultiplier;
-        bird.currentFrame = _rng->next(0, BIRD_FRAME_COUNT);
-        bird.isBig = (_rng->next(100) < 30);
-        bird.nextWaveChangeTime = millis() + _rng->next(MIN_WAVE_INTERVAL_MS, MAX_WAVE_INTERVAL_MS + 1);
-    } else {
-        bird.baseY = (float)random(0, BIRD_SPAWN_Y_MAX + 1);
-        bird.x = (float)(_renderer->getWidth() + random(5, BIRD_SPRITE_WIDTH * 2));
-        float speedMultiplier = (float)random((int)(MIN_BIRD_SPEED_X_FACTOR * 100), (int)(MAX_BIRD_SPEED_X_FACTOR * 100) + 1) / 100.0f;
-        bird.speedX = BASE_BIRD_SPEED_X * speedMultiplier;
-        bird.currentFrame = random(0, BIRD_FRAME_COUNT);
-        bird.isBig = (random(100) < 30);
-        bird.nextWaveChangeTime = millis() + random(MIN_WAVE_INTERVAL_MS, MAX_WAVE_INTERVAL_MS + 1);
-    }
+    FastRNG& rng = _rng ? *_rng : FastRNG::fallback();
+    bird.baseY = (float)rng.next(0, BIRD_SPAWN_Y_MAX + 1);
+    bird.x = (float)(_renderer->getWidth() + rng.next(5, BIRD_SPRITE_WIDTH * 2));
+    float speedMultiplier = rng.nextFloat(MIN_BIRD_SPEED_X_FACTOR, MAX_BIRD_SPEED_X_FACTOR);
+    bird.speedX = BASE_BIRD_SPEED_X * speedMultiplier;
+    bird.currentFrame = rng.next(0, BIRD_FRAME_COUNT);
+    bird.isBig = (rng.next(100) < 30);
+    bird.nextWaveChangeTime = millis() + rng.next(MIN_WAVE_INTERVAL_MS, MAX_WAVE_INTERVAL_MS + 1);
     bird.currentY = bird.baseY;
     bird.lastFrameChangeTime = millis();
     bird.targetYOffset = 0.0f;
@@ -150,11 +134,7 @@ void BirdManager::update(unsigned long currentTime)
     {
         spawnBirds(currentTime);
         _lastBirdSpawnCheckTime = currentTime;
-        if (_rng) {
-            _nextBirdSpawnInterval = _rng->next(MIN_BIRD_SPAWN_INTERVAL_MS, MAX_BIRD_SPAWN_INTERVAL_MS + 1);
-        } else {
-            _nextBirdSpawnInterval = random(MIN_BIRD_SPAWN_INTERVAL_MS, MAX_BIRD_SPAWN_INTERVAL_MS + 1);
-        }
+        _nextBirdSpawnInterval = (_rng ? *_rng : FastRNG::fallback()).next(MIN_BIRD_SPAWN_INTERVAL_MS, MAX_BIRD_SPAWN_INTERVAL_MS + 1);
     }
 
     std::for_each(std::begin(_birds), std::end(_birds), [&](Bird &bird)
@@ -165,21 +145,14 @@ void BirdManager::update(unsigned long currentTime)
             // Wavy movement logic
             if (currentTime >= bird.nextWaveChangeTime) {
                 // Toggle target offset between +amplitude and -amplitude
+                FastRNG& rng = _rng ? *_rng : FastRNG::fallback();
                 if (bird.targetYOffset == 0.0f) {
-                    if (_rng) {
-                        bird.targetYOffset = (_rng->next(0, 2) == 0) ? (float)BIRD_WAVE_AMPLITUDE : (float)-BIRD_WAVE_AMPLITUDE;
-                    } else {
-                        bird.targetYOffset = (random(0, 2) == 0) ? (float)BIRD_WAVE_AMPLITUDE : (float)-BIRD_WAVE_AMPLITUDE;
-                    }
+                    bird.targetYOffset = (rng.next(0, 2) == 0) ? (float)BIRD_WAVE_AMPLITUDE : (float)-BIRD_WAVE_AMPLITUDE;
                 } else {
                     bird.targetYOffset *= -1; // Reverse direction
                 }
                 bird.waveTransitionStartTime = currentTime;
-                if (_rng) {
-                    bird.nextWaveChangeTime = currentTime + _rng->next(MIN_WAVE_INTERVAL_MS, MAX_WAVE_INTERVAL_MS + 1);
-                } else {
-                    bird.nextWaveChangeTime = currentTime + random(MIN_WAVE_INTERVAL_MS, MAX_WAVE_INTERVAL_MS + 1);
-                }
+                bird.nextWaveChangeTime = currentTime + rng.next(MIN_WAVE_INTERVAL_MS, MAX_WAVE_INTERVAL_MS + 1);
             }
 
             // Smooth transition to targetY using easing

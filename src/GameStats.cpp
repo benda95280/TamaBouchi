@@ -2,14 +2,10 @@
 
 #include "GameStats.h"
 #include "GlobalMappings.h"
-#include "SerialForwarder.h" 
 #include <cmath>             
-#include "character/CharacterManager.h" 
+#include "Character/CharacterManager.h" 
 #include "DebugUtils.h"
 #include "Helper/FastRNG.h"
-#include <map>
-
-extern SerialForwarder* forwardedSerial_ptr;
 
 static inline CharacterManager* getCharacterManager() {
     return CharacterManager::getInstance();
@@ -24,7 +20,7 @@ void GameStats::updateAgeBasedOnPoints() {
 }
 
 void GameStats::updateGlobalLanguage() { 
-    extern Language currentLanguage; currentLanguage = selectedLanguage;
+    currentLanguage = selectedLanguage;
 }
 
 void GameStats::checkAndApplyConsequences() {
@@ -165,6 +161,43 @@ void GameStats::clearPrefs() {
      Preferences prefs; if (prefs.begin(PREF_STATS_NAMESPACE, false)) { prefs.clear(); prefs.end(); debugPrintf(DebugFeature::GAME_STATS, "Preferences cleared for namespace: %s", PREF_STATS_NAMESPACE); } else { debugPrintf(DebugFeature::GAME_STATS, "Error opening Preferences '%s' for clear.", PREF_STATS_NAMESPACE); } reset();
 }
 
+void GameStats::applySleepProgression(int minutesForRegen, int minutesForNeeds, bool useResidues, FastRNG& rng, CharacterManager* charMgr) {
+    setFatigue(GameMath::applyStatDelta(fatigue, -(minutesForRegen * GameRates::SLEEP_FATIGUE_RECOVERY_PER_MIN)));
+
+    const float healthDelta = static_cast<float>(minutesForRegen) / static_cast<float>(GameRates::SLEEP_HEALTH_RECOVERY_INTERVAL_MIN);
+    const float happyDelta  = static_cast<float>(minutesForRegen) / static_cast<float>(GameRates::SLEEP_HAPPY_RECOVERY_INTERVAL_MIN);
+    const float dirtyDelta  = static_cast<float>(minutesForNeeds) / static_cast<float>(GameRates::SLEEP_DIRTY_INCREASE_INTERVAL_MIN);
+    const float hungerDelta = static_cast<float>(minutesForNeeds) / static_cast<float>(GameRates::SLEEP_HUNGER_INCREASE_INTERVAL_MIN);
+
+    if (useResidues) {
+        healthResidue += healthDelta;
+        happinessResidue += happyDelta;
+        dirtyResidue += dirtyDelta;
+        if (charMgr && charMgr->currentLevelCanBeHungry()) {
+            hungerResidue += hungerDelta;
+        }
+    } else {
+        setHealth(GameMath::applyStatDelta(health, static_cast<int>(healthDelta), STAT_MAX_GENERAL));
+        setHappiness(GameMath::applyStatDelta(happiness, static_cast<int>(happyDelta), STAT_MAX_GENERAL));
+        setDirty(GameMath::applyStatDelta(dirty, static_cast<int>(dirtyDelta), STAT_MAX_GENERAL));
+        if (charMgr && charMgr->currentLevelCanBeHungry()) {
+            setHunger(GameMath::applyStatDelta(hunger, static_cast<int>(hungerDelta), STAT_MAX_GENERAL));
+        }
+    }
+
+    if (charMgr && charMgr->currentLevelCanPoop() && poopCount < STAT_MAX_POOP) {
+        int totalChance = minutesForNeeds * GameRates::SLEEP_POOP_CHANCE_PER_MIN_OUT_OF_1000;
+        int expectedPoops = totalChance / 1000;
+        if (rng.next(1000) < static_cast<uint32_t>(totalChance % 1000)) {
+            expectedPoops++;
+        }
+        for (int i = 0; i < expectedPoops && poopCount < STAT_MAX_POOP; ++i) {
+            setPoopCount(poopCount + 1);
+            setDirty(GameMath::applyStatDelta(dirty, 5, STAT_MAX_GENERAL));
+        }
+    }
+}
+
 void GameStats::deepSleepWakeUp(int minutesSleptOriginal) { 
     debugPrintf(DebugFeature::GAME_STATS, "deepSleepWakeUp - Received original minutesSlept: %d", minutesSleptOriginal);
     
@@ -176,58 +209,42 @@ void GameStats::deepSleepWakeUp(int minutesSleptOriginal) {
     
     if (minutesSlept > 0) {
          unsigned long currentTime = millis();
-         unsigned long sleepMillis = (unsigned long)minutesSlept * 60000UL; 
-         int effectiveMinutesForRegen = minutesSlept; 
+         unsigned long sleepMillis = static_cast<unsigned long>(minutesSlept) * ONE_MINUTE_MS; 
+         int effectiveMinutesForRegen = minutesSlept;
          int effectiveMinutesForNeeds = std::max(1, minutesSlept / 4); // Protect against starvation exploit on short sleep
          uint8_t oldFatigue = fatigue;
-         setFatigue(GameMath::applyStatDelta(fatigue, -(effectiveMinutesForRegen * GameRates::SLEEP_FATIGUE_RECOVERY_PER_MIN)));
-         if (oldFatigue != fatigue) debugPrintf(DebugFeature::GAME_STATS, "  Fatigue: %u -> %u", oldFatigue, fatigue);
-
          uint8_t oldHealth = health;
-         setHealth(GameMath::applyStatDelta(health, effectiveMinutesForRegen / GameRates::SLEEP_HEALTH_RECOVERY_INTERVAL_MIN, STAT_MAX_GENERAL));
-         if (oldHealth != health) debugPrintf(DebugFeature::GAME_STATS, "  Health: %u -> %u", oldHealth, health);
-
          uint8_t oldHappiness = happiness;
-         setHappiness(GameMath::applyStatDelta(happiness, effectiveMinutesForRegen / GameRates::SLEEP_HAPPY_RECOVERY_INTERVAL_MIN, STAT_MAX_GENERAL));
-         debugPrintf(DebugFeature::GAME_STATS, "  Happiness: %u -> %u", oldHappiness, happiness);
-         
          uint8_t oldDirty = dirty;
-         setDirty(GameMath::applyStatDelta(dirty, effectiveMinutesForNeeds / GameRates::SLEEP_DIRTY_INCREASE_INTERVAL_MIN, STAT_MAX_GENERAL));
-         if (oldDirty != dirty) debugPrintf(DebugFeature::GAME_STATS, "  Dirty: %u -> %u", oldDirty, dirty);
-         
-         CharacterManager* charMgr = getCharacterManager();
-         if (charMgr && charMgr->currentLevelCanBeHungry()) {
-            uint8_t oldHunger = hunger;
-            // Use effectiveMinutesForNeeds to properly slow down stat decay during sleep
-            setHunger(GameMath::applyStatDelta(hunger, effectiveMinutesForNeeds / GameRates::SLEEP_HUNGER_INCREASE_INTERVAL_MIN, STAT_MAX_GENERAL));
-            debugPrintf(DebugFeature::GAME_STATS, "  Hunger: %u -> %u", oldHunger, hunger);
-         } else {
-            debugPrint(DebugFeature::GAME_STATS, "  Hunger not applicable for current level, no change.");
-         }
+         uint8_t oldHunger = hunger;
+         uint8_t oldPoopCount = poopCount;
 
-         if (charMgr && charMgr->currentLevelCanPoop()) {
-            uint8_t oldPoopCount = poopCount;
-            // Use mathematical expected value approximation to avoid heavy random() loop
-            int totalChance = effectiveMinutesForNeeds * GameRates::SLEEP_POOP_CHANCE_PER_MIN_OUT_OF_1000;
-            int expectedPoops = totalChance / 1000;
-            FastRNG localRNG(millis() ^ esp_random() ^ (uint32_t)minutesSleptOriginal); // Setup a localized determinism 
-            if (localRNG.next(1000) < (uint32_t)(totalChance % 1000)) expectedPoops++;            
-            for (int i = 0; i < expectedPoops && poopCount < STAT_MAX_POOP; ++i) {
-                setPoopCount(poopCount + 1);
-                setDirty(GameMath::applyStatDelta(dirty, 5, STAT_MAX_GENERAL));
-            }
-            debugPrintf(DebugFeature::GAME_STATS, "  PoopCount: %u -> %u", oldPoopCount, poopCount);
+         CharacterManager* charMgr = getCharacterManager();
+         FastRNG localRNG(millis() ^ esp_random() ^ static_cast<uint32_t>(minutesSleptOriginal));
+         applySleepProgression(effectiveMinutesForRegen, effectiveMinutesForNeeds, false, localRNG, charMgr);
+
+         if (oldFatigue != fatigue) debugPrintf(DebugFeature::GAME_STATS, "  Fatigue: %u -> %u", oldFatigue, fatigue);
+         if (oldHealth != health) debugPrintf(DebugFeature::GAME_STATS, "  Health: %u -> %u", oldHealth, health);
+         debugPrintf(DebugFeature::GAME_STATS, "  Happiness: %u -> %u", oldHappiness, happiness);
+         if (oldDirty != dirty) debugPrintf(DebugFeature::GAME_STATS, "  Dirty: %u -> %u", oldDirty, dirty);
+         if (charMgr && charMgr->currentLevelCanBeHungry()) {
+             debugPrintf(DebugFeature::GAME_STATS, "  Hunger: %u -> %u", oldHunger, hunger);
          } else {
-            debugPrint(DebugFeature::GAME_STATS, "  Poop not applicable for current level, no change.");
+             debugPrint(DebugFeature::GAME_STATS, "  Hunger not applicable for current level, no change.");
+         }
+         if (charMgr && charMgr->currentLevelCanPoop()) {
+             debugPrintf(DebugFeature::GAME_STATS, "  PoopCount: %u -> %u", oldPoopCount, poopCount);
+         } else {
+             debugPrint(DebugFeature::GAME_STATS, "  Poop not applicable for current level, no change.");
          }
 
          auto adjustTimerAfterSleep = [currentTime, sleepMillis](unsigned long& timerMs, const char* expiredMsg) {
              if (timerMs > 0) {
                  long remainingMs = static_cast<long>(timerMs - currentTime);
-                 if (remainingMs > 0 && sleepMillis >= static_cast<unsigned long>(remainingMs)) {
+                 if (remainingMs <= 0 || sleepMillis >= static_cast<unsigned long>(remainingMs)) {
                      timerMs = currentTime;
                      debugPrint(DebugFeature::GAME_STATS, expiredMsg);
-                 } else if (timerMs > sleepMillis) {
+                 } else {
                      timerMs -= sleepMillis;
                  }
              }
@@ -255,7 +272,9 @@ void GameStats::setClampedStat(uint8_t& field, uint8_t value) {
     uint8_t newVal = std::min(STAT_MAX_GENERAL, value);
     if (field == newVal) return;
     field = newVal;
-    checkAndApplyConsequences();
+    if (&field == &fatigue) {
+        checkAndApplyConsequences();
+    }
     _isDirty = true;
 }
 void GameStats::setHealth(uint8_t value) { setClampedStat(health, value); }
@@ -279,7 +298,6 @@ void GameStats::setSickness(Sickness value, unsigned long durationMillis, bool a
     } else {
         sicknessEndTime = 0;
     }
-    checkAndApplyConsequences();
     _isDirty = true;
     if (autoSave) save();
 }
@@ -298,7 +316,6 @@ void GameStats::setPoopCount(uint8_t value) {
     uint8_t newVal = std::min(STAT_MAX_POOP, std::max((uint8_t)0, value));
     if (poopCount == newVal) return;
     poopCount = newVal;
-    checkAndApplyConsequences();
     _isDirty = true;
     // Deferred save to PeriodicTaskManager to prevent NVS flash wear.
 }
@@ -449,26 +466,8 @@ bool GameStats::updateAccumulatedStats(unsigned long currentTime, unsigned long 
 
     // --- Sleeping State Logic ---
     if (isSleeping) {
-        setFatigue(GameMath::applyStatDelta(fatigue, -(timeDeltaMinutes * GameRates::SLEEP_FATIGUE_RECOVERY_PER_MIN)));
-
-        if (charMgr->currentLevelCanBeHungry()) {
-            hungerResidue += static_cast<float>(timeDeltaMinutes) / static_cast<float>(GameRates::SLEEP_HUNGER_INCREASE_INTERVAL_MIN);
-            applyStatResidue(hunger, hungerResidue);
-        }
-        
-        setDirty(GameMath::applyStatDelta(dirty, timeDeltaMinutes / GameRates::SLEEP_DIRTY_INCREASE_INTERVAL_MIN, STAT_MAX_GENERAL));
-        
-        if (charMgr->currentLevelCanPoop() && poopCount < STAT_MAX_POOP) {
-            int poopChanceSleeping = timeDeltaMinutes * GameRates::SLEEP_POOP_CHANCE_PER_MIN_OUT_OF_1000;
-            if (localRng.next(1000) < (uint32_t)poopChanceSleeping) {
-                setPoopCount(poopCount + 1);
-                setDirty(GameMath::applyStatDelta(dirty, 5, STAT_MAX_GENERAL));
-            }
-        }
-        
-        setHealth(GameMath::applyStatDelta(health, timeDeltaMinutes / GameRates::SLEEP_HEALTH_RECOVERY_INTERVAL_MIN, STAT_MAX_GENERAL));
-        setHappiness(GameMath::applyStatDelta(happiness, timeDeltaMinutes / GameRates::SLEEP_HAPPY_RECOVERY_INTERVAL_MIN, STAT_MAX_GENERAL));
-        
+        const int deltaMins = static_cast<int>(timeDeltaMinutes);
+        applySleepProgression(deltaMins, deltaMins, true, localRng, charMgr);
     } else { // --- Awake State Logic ---
         // Base fatigue increase
         int fatigueIncrease = timeDeltaMinutes * GameRates::AWAKE_FATIGUE_INCREASE_PER_MIN; 
@@ -488,7 +487,7 @@ bool GameStats::updateAccumulatedStats(unsigned long currentTime, unsigned long 
 
         // Base hunger increase (if applicable)
         if (charMgr->currentLevelCanBeHungry()) {
-            int hungerIncrease = timeDeltaMinutes * 1; // 1 hunger per minute
+            int hungerIncrease = timeDeltaMinutes * GameRates::AWAKE_HUNGER_INCREASE_PER_MIN;
             setHunger(GameMath::applyStatDelta(hunger, hungerIncrease, STAT_MAX_GENERAL));
         }
 
@@ -496,7 +495,7 @@ bool GameStats::updateAccumulatedStats(unsigned long currentTime, unsigned long 
         if (charMgr->currentLevelCanPoop() && poopCount < STAT_MAX_POOP) {
             int poopChance = timeDeltaMinutes * (hunger / 15); // Higher hunger = higher chance
             if (!charMgr->currentLevelCanBeHungry()) { // If can't be hungry, use a base chance
-                poopChance = timeDeltaMinutes * 2; // e.g. 2/1000 per minute of being awake
+                poopChance = timeDeltaMinutes * GameRates::AWAKE_BASE_POOP_CHANCE_PER_MIN_OUT_OF_1000;
             }
             if (localRng.next(1000) < (uint32_t)poopChance) {
                 setPoopCount(poopCount + 1);
@@ -522,54 +521,39 @@ bool GameStats::updateAccumulatedStats(unsigned long currentTime, unsigned long 
     if (isSick()) {
         debugPrintf(DebugFeature::GAME_STATS, "AccumStats: Applying sickness effects for: %s over %lu minutes", getSicknessString(), timeDeltaMinutes);
 
-        float hMod = 0.0f;
-        float hapMod = 0.0f;
-        float fatMod = 0.0f;
-        float hunMod = 0.0f;    // Negative means less appetite (hunger stat decreases, or increases slower)
-        float dMod = 0.0f;
+        struct SicknessRates {
+            float health;
+            float happiness;
+            float fatigue;
+            float hunger; // Applied only when level can be hungry
+            float dirty;
+            bool dirtyRequiresPoop;
+        };
+        static constexpr SicknessRates kRates[] = {
+            { 0.0f,  0.0f, 0.0f,  0.0f, 0.0f, false}, // NONE
+            {-0.2f, -0.3f, 0.4f,  0.0f, 0.0f, false}, // COLD
+            {-0.5f, -0.6f, 0.8f, -0.1f, 0.2f, false}, // HOT (Fever)
+            {-0.7f, -1.0f, 0.5f, -0.3f, 1.0f, true }, // DIARRHEA
+            {-0.8f, -1.2f, 0.6f, -0.5f, 1.2f, true }, // VOMIT
+            {-0.1f, -0.5f, 0.2f,  0.0f, 0.0f, false}, // HEADACHE
+        };
+        static_assert(static_cast<size_t>(Sickness::HEADACHE) + 1 == sizeof(kRates) / sizeof(kRates[0]),
+                      "SicknessRates table out of sync with Sickness enum");
 
-        switch (sickness) {
-            case Sickness::COLD:
-                hMod   -= 0.2f * timeDeltaMinutes;
-                hapMod -= 0.3f * timeDeltaMinutes;
-                fatMod += 0.4f * timeDeltaMinutes;
-                break;
-            case Sickness::HOT: // Fever
-                hMod   -= 0.5f * timeDeltaMinutes;
-                hapMod -= 0.6f * timeDeltaMinutes;
-                fatMod += 0.8f * timeDeltaMinutes;
-                if (charMgr->currentLevelCanBeHungry()) hunMod -= 0.1f * timeDeltaMinutes; // Reduced appetite
-                dMod   += 0.2f * timeDeltaMinutes;  // Sweating
-                break;
-            case Sickness::DIARRHEA:
-                hMod   -= 0.7f * timeDeltaMinutes;
-                hapMod -= 1.0f * timeDeltaMinutes;
-                fatMod += 0.5f * timeDeltaMinutes;
-                if (charMgr->currentLevelCanBeHungry()) hunMod -= 0.3f * timeDeltaMinutes; // Nausea
-                if (charMgr->currentLevelCanPoop()) dMod += 1.0f * timeDeltaMinutes;   // Accidents
-                break;
-            case Sickness::VOMIT:
-                hMod   -= 0.8f * timeDeltaMinutes;
-                hapMod -= 1.2f * timeDeltaMinutes;
-                fatMod += 0.6f * timeDeltaMinutes;
-                if (charMgr->currentLevelCanBeHungry()) hunMod -= 0.5f * timeDeltaMinutes; // Severe Nausea
-                if (charMgr->currentLevelCanPoop()) dMod += 1.2f * timeDeltaMinutes;   // Mess
-                break;
-            case Sickness::HEADACHE:
-                hMod   -= 0.1f * timeDeltaMinutes;
-                hapMod -= 0.5f * timeDeltaMinutes;
-                fatMod += 0.2f * timeDeltaMinutes;
-                break;
-            case Sickness::NONE:
-            default:
-                break;
+        const size_t idx = static_cast<size_t>(sickness);
+        if (idx < sizeof(kRates) / sizeof(kRates[0])) {
+            const auto& r = kRates[idx];
+            const float mins = static_cast<float>(timeDeltaMinutes);
+            healthResidue += r.health * mins;
+            happinessResidue += r.happiness * mins;
+            fatigueResidue += r.fatigue * mins;
+            if (charMgr->currentLevelCanBeHungry()) {
+                hungerResidue += r.hunger * mins;
+            }
+            if (!r.dirtyRequiresPoop || charMgr->currentLevelCanPoop()) {
+                dirtyResidue += r.dirty * mins;
+            }
         }
-
-        healthResidue += hMod;
-        happinessResidue += hapMod;
-        fatigueResidue += fatMod;
-        if (charMgr && charMgr->currentLevelCanBeHungry()) hungerResidue += hunMod;
-        dirtyResidue += dMod;
     }
 
     // --- Apply accumulated residues ---

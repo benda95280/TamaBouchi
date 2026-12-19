@@ -78,7 +78,7 @@ private:
     float _targetWindFactor = 0.0f;
     unsigned long _windChangeStartTime = 0;
     unsigned long _nextWindTargetTime = 0;
-    static const unsigned long WIND_TARGET_INTERVAL_MS = 60000;
+    static constexpr unsigned long WIND_TARGET_INTERVAL_MS = ONE_MINUTE_MS;
     static const unsigned long WIND_TRANSITION_DURATION_MS = 15000;
     static constexpr float STORM_WIND_FACTOR_MIN = 1.0f;
 

@@ -3,7 +3,6 @@
 
 #include <Arduino.h>
 #include <new>
-#include <esp_heap_caps.h>
 #include "System/ErrorHandler.h"
 
 /**

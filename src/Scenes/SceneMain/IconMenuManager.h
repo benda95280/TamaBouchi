@@ -5,7 +5,6 @@
 #include <array>
 #include <cstdint>
 #include <span>
-#include "../../Graphics.h" 
 #include "IconInfo.h" 
 
 // Forward declarations

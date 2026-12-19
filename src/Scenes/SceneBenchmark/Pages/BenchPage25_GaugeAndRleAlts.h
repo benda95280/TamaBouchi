@@ -6,7 +6,7 @@
 class BenchPage25_GaugeAndRleAlts : public IBenchmarkPage {
 public:
     const char* getTitle() const override { return "P26: GAUGE/RLE2"; }
-    const char* getConsoleHeader() const override { return "=== PAGE 26: GAUGE ALGORITHMS & RLE2BPP ALTERNATIVES ==="; }
+    const char* getConsoleHeader() const override { return "GAUGE ALGORITHMS & RLE2BPP ALTERNATIVES"; }
 
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }

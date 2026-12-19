@@ -5,7 +5,7 @@
 class BenchPage15_StringHash : public IBenchmarkPage {
 public:
     const char* getTitle() const override { return "16/16: STRING / DICT HASH"; }
-    const char* getConsoleHeader() const override { return "[16/16: STRING & DICT LOOKUP]"; }
+    const char* getConsoleHeader() const override { return "STRING & DICT LOOKUP"; }
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }
     size_t getResultCount() const override { return _results.size(); }

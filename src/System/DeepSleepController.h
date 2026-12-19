@@ -13,6 +13,12 @@ class U8G2;
 
 // The WakeUpInfo struct is now defined in WakeUpInfo.h
 
+// RTC sleep state defined in Main.cpp
+extern uint32_t rtc_sleep_entry_epoch_sec;
+extern bool wokeFromDeepSleep;
+extern int rtc_forced_sleep_duration_minutes;
+extern bool rtc_was_forced_sleep_with_duration;
+
 class DeepSleepController {
 public:
     static const uint32_t MAX_SLEEP_DURATION_SECONDS = 96 * 3600; // 96 Hours (Single Source of Truth)

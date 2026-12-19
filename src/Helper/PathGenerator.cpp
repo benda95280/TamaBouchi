@@ -60,17 +60,18 @@ bool PathGenerator::generateFlyingPath(FixedPath& outPath,
     outPath.clear();
     _noise.SetSeed(esp_random()); // Use a new seed each time
 
-    int targetPointsThisPath = random(config.minPoints, config.maxPoints + 1);
+    FastRNG& rng = FastRNG::fallback();
+    int targetPointsThisPath = rng.next(config.minPoints, config.maxPoints + 1);
     debugPrintf(DebugFeature::PATH_GENERATOR, "PathGen Start: Target %d points. MinAngle=%.1f deg\r\n",
                 targetPointsThisPath, static_cast<double>(config.minAngleDegrees));
 
     PathPoint currentPoint;
-    int startEdge = random(4);
+    int startEdge = rng.next(4);
     switch (startEdge) {
-        case 0: currentPoint = { (int16_t)random(0, screenW), (int16_t)(-config.offscreenMargin) }; break;
-        case 1: currentPoint = { (int16_t)random(0, screenW), (int16_t)(screenH + config.offscreenMargin) }; break;
-        case 2: currentPoint = { (int16_t)(-config.offscreenMargin), (int16_t)random(0, screenH) }; break;
-        default: currentPoint = { (int16_t)(screenW + config.offscreenMargin), (int16_t)random(0, screenH) }; break;
+        case 0: currentPoint = { (int16_t)rng.next(0, screenW), (int16_t)(-config.offscreenMargin) }; break;
+        case 1: currentPoint = { (int16_t)rng.next(0, screenW), (int16_t)(screenH + config.offscreenMargin) }; break;
+        case 2: currentPoint = { (int16_t)(-config.offscreenMargin), (int16_t)rng.next(0, screenH) }; break;
+        default: currentPoint = { (int16_t)(screenW + config.offscreenMargin), (int16_t)rng.next(0, screenH) }; break;
     }
     outPath.push_back(currentPoint);
     debugPrintf(DebugFeature::PATH_GENERATOR, "  Point 0: Start (%d, %d)\r\n", currentPoint.x, currentPoint.y);
@@ -91,7 +92,7 @@ bool PathGenerator::generateFlyingPath(FixedPath& outPath,
             float angleDelta = noiseVal * PI_F; // Noise determines angle change magnitude/direction
 
             // Calculate step distance
-            float stepDistance = (float)random(config.minStepDistance * 100, config.maxStepDistance * 100) / 100.0f;
+            float stepDistance = rng.nextFloat(config.minStepDistance, config.maxStepDistance);
 
             // Calculate potential next angle
             float potentialNextAngle = normalizeAngle(lastAngle + angleDelta);
@@ -103,7 +104,7 @@ bool PathGenerator::generateFlyingPath(FixedPath& outPath,
             if (forceReturn) {
                 float angleToCenter = TrigUtils::fastAtan2(centerY - currentPoint.y, centerX - currentPoint.x);
                 // Blend current direction with direction towards center
-                float biasWeight = config.returnToCenterBias + (float)random((int)(config.returnToCenterNudge * 100.f))/100.0f;
+                float biasWeight = config.returnToCenterBias + rng.nextFloat(0.0f, config.returnToCenterNudge);
                 potentialNextAngle = blendAngles(potentialNextAngle, angleToCenter, biasWeight);
                 stepDistance *= 0.9f; // Slightly reduce step when returning
                 // Fix potential std::max issue by casting
@@ -127,8 +128,8 @@ bool PathGenerator::generateFlyingPath(FixedPath& outPath,
                         // debugPrintf(DebugFeature::PATH_GENERATOR, "    Angle Nudged - %.1f deg", degrees(config.angleNudgeRad));
                     } else {
                         // Nudging failed, try a more random deviation within allowed range from last angle
-                        long minDevDeg = std::clamp(static_cast<long>(config.minAngleDegrees) + 1L, 0L, 179L);
-                        float randomDeviation = static_cast<float>(random(minDevDeg, 180L)) * DEG_TO_RAD_F * (random(0, 2) ? 1.0f : -1.0f);
+                        int32_t minDevDeg = std::clamp<int32_t>(static_cast<int32_t>(config.minAngleDegrees) + 1, 0, 179);
+                        float randomDeviation = static_cast<float>(rng.next(minDevDeg, 180)) * DEG_TO_RAD_F * (rng.next(2) ? 1.0f : -1.0f);
                         potentialNextAngle = normalizeAngle(lastAngle + randomDeviation);
                         angleOk = checkPathAngleConstraint(potentialNextAngle, lastAngle, outPath, config); // Re-check (should pass by definition now)
                         if (!angleOk) {
@@ -159,7 +160,7 @@ bool PathGenerator::generateFlyingPath(FixedPath& outPath,
             if (distSq_check < minAllowedDist * minAllowedDist) {
                  // If clamped point is too close, indicates we might be stuck near a boundary
                  // Try a more drastic angle change on next attempt
-                 lastAngle = normalizeAngle(lastAngle + static_cast<float>(random(90, 180) * (random(0,2)?1:-1)) * DEG_TO_RAD_F); // Random large turn
+                 lastAngle = normalizeAngle(lastAngle + static_cast<float>(rng.next(90, 180) * (rng.next(2) ? 1 : -1)) * DEG_TO_RAD_F); // Random large turn
                 // debugPrint(DebugFeature::PATH_GENERATOR, "    Clamped point too close, forcing large turn.");
                  continue;
             }

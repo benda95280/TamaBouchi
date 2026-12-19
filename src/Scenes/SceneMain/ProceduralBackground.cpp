@@ -5,7 +5,6 @@
 #include "DebugUtils.h"
 #include "../../GameStats.h"
 #include "Renderer.h"
-#include "../SceneMain/MainScene.h"
 #include <algorithm> // For std::sort
 #include "../../Helper/TrigUtils.h"
 #include "../../Helper/FastDraw.h"
@@ -51,6 +50,10 @@ namespace { // Anonymous namespace for local helper constants
     const size_t CONSTELLATION_SIZES[] = {4, 4, 4, 5, 4, 4};
 
     // CircleLUT moved to Helper/CircleLUT.h
+
+    static constexpr float computeStarPersistence(int x, int y) {
+        return static_cast<float>((x * 37 + y * 17) % 100) / 100.0f;
+    }
 
     // --- Drawing Helper Functions for Clipping ---
     
@@ -223,17 +226,17 @@ void ProceduralBackground::generateSceneObjects(const Rect& charHomeRect) {
                 }
             } else if (objectTypeNoise < ROCK_TYPE_THRESHOLD && currentAge >= ROCK_AGE_REQUIREMENT) {
                 if (rocksPlaced < MAX_ROCKS) {
-                    _rockPool[rocksPlaced].init(initialX, 0, initialScale, initialDepth);
+                    _rockPool[rocksPlaced].init(initialX, 0, initialDepth, initialScale);
                     tempObject = &_rockPool[rocksPlaced];
                 }
             } else if (objectTypeNoise < FLOWER_TYPE_THRESHOLD && currentAge >= FLOWER_AGE_REQUIREMENT) {
                 if (flowersPlaced < MAX_FLOWERS) {
-                    _flowerPool[flowersPlaced].init(initialX, 0, initialScale, initialDepth);
+                    _flowerPool[flowersPlaced].init(initialX, 0, initialDepth, initialScale);
                     tempObject = &_flowerPool[flowersPlaced];
                 }
             } else if (currentAge >= HERB_AGE_REQUIREMENT) {
                 if (herbsPlaced < MAX_HERBS) {
-                    _herbPool[herbsPlaced].init(initialX, 0, initialScale, initialDepth);
+                    _herbPool[herbsPlaced].init(initialX, 0, initialDepth, initialScale);
                     tempObject = &_herbPool[herbsPlaced];
                 }
             }
@@ -248,11 +251,11 @@ void ProceduralBackground::generateSceneObjects(const Rect& charHomeRect) {
                     if (!intersects(objRect, charHomeRect)) {
                         if (_activeSceneObjectCount < MAX_SCENE_OBJECTS) {
                             _activeSceneObjects[_activeSceneObjectCount++] = tempObject;
+                            if (tempObject == &_treePool[treesPlaced]) treesPlaced++;
+                            else if (tempObject == &_rockPool[rocksPlaced]) rocksPlaced++;
+                            else if (tempObject == &_flowerPool[flowersPlaced]) flowersPlaced++;
+                            else if (tempObject == &_herbPool[herbsPlaced]) herbsPlaced++;
                         }
-                        if (tempObject == &_treePool[treesPlaced]) treesPlaced++;
-                        else if (tempObject == &_rockPool[rocksPlaced]) rocksPlaced++;
-                        else if (tempObject == &_flowerPool[flowersPlaced]) flowersPlaced++;
-                        else if (tempObject == &_herbPool[herbsPlaced]) herbsPlaced++;
                         
                         break;
                     } else {
@@ -289,7 +292,7 @@ void ProceduralBackground::generateNightSky(uint32_t inGameDay) {
     for (int i = 0; i < 30; ++i) {
         int x = skyRNG.next(0, screenW);
         int y = skyRNG.next(0, groundBaseY);
-        float p = (float)((x * 37 + y * 17) % 100) / 100.0f;
+        float p = computeStarPersistence(x, y);
         if (_starCount < _stars.size()) {
             _stars[_starCount++] = {.x = x, .y = y, .persistence = p};
         }
@@ -300,8 +303,15 @@ void ProceduralBackground::generateNightSky(uint32_t inGameDay) {
     int skyHeight = groundBaseY - 10;
     
     for (int i = 0; i < _chosenConstellationCount; ++i) {
-        _chosenConstellationIndices[i] = skyRNG.next(0, 6);
-        _constellationPositions[i] = {.x = (int)skyRNG.next(0, screenW - 20), .y = (int)skyRNG.next(0, skyHeight), .w = 20, .h = 15};
+        const int idx = skyRNG.next(0, 6);
+        const Rect pos = {.x = static_cast<int>(skyRNG.next(0, screenW - 20)), .y = static_cast<int>(skyRNG.next(0, skyHeight)), .w = 20, .h = 15};
+        _chosenConstellationIndices[i] = idx;
+        _constellationPositions[i] = pos;
+        const ConstellationPoint* pts = ALL_CONSTELLATIONS[idx];
+        const size_t nPts = std::min(CONSTELLATION_SIZES[idx], MAX_CONSTELLATION_POINTS);
+        for (size_t j = 0; j < nPts; ++j) {
+            _constellationNodePersistence[i][j] = computeStarPersistence(pos.x + pts[j].x, pos.y + pts[j].y);
+        }
     }
 
     debugPrintf(DebugFeature::SCENES, "Regenerated sky for in-game day %u (Seed: %u)\r\n", inGameDay, dailySeed);
@@ -333,13 +343,13 @@ void ProceduralBackground::update(unsigned long currentTime, float windFactor) {
     // --- Celestial Cache (compute expensive trig and state once per update frame) ---
     float timeOfDay = getTimeOfDay();
 
-    constexpr int screenW_val = SCREEN_WIDTH;
-    constexpr int screenH_val = SCREEN_HEIGHT;
-    constexpr int groundBaseY = screenH_val / 3;
-    constexpr int centerX = screenW_val / 2;
-    constexpr int centerY = groundBaseY; 
-    constexpr float radiusX = (float)screenW_val / 2.0f;
-    constexpr float radiusY = (float)groundBaseY;
+    const int screenW_val = (_context && _context->renderer) ? _context->renderer->getWidth() : SCREEN_WIDTH;
+    const int screenH_val = (_context && _context->renderer) ? _context->renderer->getHeight() : SCREEN_HEIGHT;
+    const int groundBaseY = screenH_val / 3;
+    const int centerX = screenW_val / 2;
+    const int centerY = groundBaseY;
+    const float radiusX = static_cast<float>(screenW_val) / 2.0f;
+    const float radiusY = static_cast<float>(groundBaseY);
 
     // Sun trajectory
     float cycleAngle = timeOfDay * TWO_PI_F;
@@ -409,41 +419,63 @@ void ProceduralBackground::update(unsigned long currentTime, float windFactor) {
     int screenW = _context->renderer->getWidth();
     const int sunScreenH = _context->renderer->getHeight();
     const int sunGroundBaseY = sunScreenH / 3;
-    const bool sunVisible = _cachedIsSunny &&
-                            (_cachedSunY - SUN_RADIUS < sunGroundBaseY) &&
+    const bool sunVisible = (_cachedSunY - SUN_RADIUS < sunGroundBaseY) &&
                             (_cachedSunX > -20 - SUN_RADIUS) &&
                             (_cachedSunX < screenW + 20 + SUN_RADIUS);
     if (sunVisible) {
-        if (!_sunRaysCacheValid ||
-            _cachedSunX != _cachedRaysSunX ||
-            _cachedSunY != _cachedRaysSunY ||
-            _sunRayAnimationPhase != _cachedRaysPhase ||
-            _cachedRayScale != _cachedRaysScale ||
-            screenW != _cachedRaysWidth ||
-            sunScreenH != _cachedRaysHeight) {
-            const int sunInnerRadius = SUN_RADIUS + 2;
-            const int sunOuterRadius = SUN_RADIUS + static_cast<int>(10.0f * _cachedRayScale);
-            for (uint8_t i = 0; i < SUN_RAY_COUNT; ++i) {
-                const float angle = (TWO_PI_F / static_cast<float>(SUN_RAY_COUNT)) * i + _sunRayAnimationPhase;
-                const float rayLengthVariation = (2.0f * TrigUtils::fastSin(_sunRayAnimationPhase * 2.5f + i * 0.7f)) * _cachedRayScale;
-                const float outerLen = static_cast<float>(sunOuterRadius) + rayLengthVariation;
-                const float cosA = TrigUtils::fastCos(angle);
-                const float sinA = TrigUtils::fastSin(angle);
+        const bool needsRebuild = !_sunRaysCacheValid ||
+                                  _cachedRaysIsSunny != _cachedIsSunny ||
+                                  _cachedSunX != _cachedRaysSunX ||
+                                  _cachedSunY != _cachedRaysSunY ||
+                                  screenW != _cachedRaysWidth ||
+                                  sunScreenH != _cachedRaysHeight ||
+                                  (_cachedIsSunny && (_sunRayAnimationPhase != _cachedRaysPhase ||
+                                                      _cachedRayScale != _cachedRaysScale));
+        if (needsRebuild) {
+            if (_cachedIsSunny) {
+                const int sunInnerRadius = SUN_RADIUS + 2;
+                const int sunOuterRadius = SUN_RADIUS + static_cast<int>(10.0f * _cachedRayScale);
+                for (uint8_t i = 0; i < SUN_RAY_COUNT; ++i) {
+                    const float angle = (TWO_PI_F / static_cast<float>(SUN_RAY_COUNT)) * i + _sunRayAnimationPhase;
+                    const float rayLengthVariation = (2.0f * TrigUtils::fastSin(_sunRayAnimationPhase * 2.5f + i * 0.7f)) * _cachedRayScale;
+                    const float outerLen = static_cast<float>(sunOuterRadius) + rayLengthVariation;
+                    const float cosA = TrigUtils::fastCos(angle);
+                    const float sinA = TrigUtils::fastSin(angle);
 
-                int x1 = _cachedSunX + static_cast<int>(roundf(cosA * sunInnerRadius));
-                int y1 = _cachedSunY + static_cast<int>(roundf(sinA * sunInnerRadius));
-                int x2 = _cachedSunX + static_cast<int>(roundf(cosA * outerLen));
-                int y2 = _cachedSunY + static_cast<int>(roundf(sinA * outerLen));
+                    int x1 = _cachedSunX + static_cast<int>(roundf(cosA * sunInnerRadius));
+                    int y1 = _cachedSunY + static_cast<int>(roundf(sinA * sunInnerRadius));
+                    int x2 = _cachedSunX + static_cast<int>(roundf(cosA * outerLen));
+                    int y2 = _cachedSunY + static_cast<int>(roundf(sinA * outerLen));
 
-                bool clippedIn = Geometry::clipLine(x1, y1, x2, y2, 0, 0, screenW - 1, sunGroundBaseY - 1);
-                _cachedSunRays[i] = {
-                    static_cast<int16_t>(x1),
-                    static_cast<int16_t>(y1),
-                    static_cast<int16_t>(x2),
-                    static_cast<int16_t>(y2),
-                    clippedIn
-                };
+                    bool clippedIn = Geometry::clipLine(x1, y1, x2, y2, 0, 0, screenW - 1, sunGroundBaseY - 1);
+                    _cachedSunRays[i] = {
+                        static_cast<int16_t>(x1),
+                        static_cast<int16_t>(y1),
+                        static_cast<int16_t>(x2),
+                        static_cast<int16_t>(y2),
+                        clippedIn
+                    };
+                }
+            } else {
+                // Validated 8.1x faster on ESP32 (BenchPage32): cache non-SUNNY clipped rays
+                static constexpr float rayCos[8] = {1.0f, 0.7071f, 0.0f, -0.7071f, -1.0f, -0.7071f, 0.0f, 0.7071f};
+                static constexpr float raySin[8] = {0.0f, 0.7071f, 1.0f, 0.7071f, 0.0f, -0.7071f, -1.0f, -0.7071f};
+                for (uint8_t i = 0; i < SUN_RAY_COUNT; ++i) {
+                    int x1 = _cachedSunX + static_cast<int>(rayCos[i] * 7.0f);
+                    int y1 = _cachedSunY + static_cast<int>(raySin[i] * 7.0f);
+                    int x2 = _cachedSunX + static_cast<int>(rayCos[i] * 10.0f);
+                    int y2 = _cachedSunY + static_cast<int>(raySin[i] * 10.0f);
+                    bool clippedIn = Geometry::clipLine(x1, y1, x2, y2, 0, 0, screenW - 1, sunGroundBaseY - 1);
+                    _cachedSunRays[i] = {
+                        static_cast<int16_t>(x1),
+                        static_cast<int16_t>(y1),
+                        static_cast<int16_t>(x2),
+                        static_cast<int16_t>(y2),
+                        clippedIn
+                    };
+                }
             }
+            _cachedRaysIsSunny = _cachedIsSunny;
             _cachedRaysSunX = _cachedSunX;
             _cachedRaysSunY = _cachedSunY;
             _cachedRaysPhase = _sunRayAnimationPhase;
@@ -452,7 +484,7 @@ void ProceduralBackground::update(unsigned long currentTime, float windFactor) {
             _cachedRaysHeight = sunScreenH;
             _sunRaysCacheValid = true;
         }
-    } else if (!_cachedIsSunny) {
+    } else {
         _sunRaysCacheValid = false;
     }
 
@@ -467,8 +499,7 @@ void ProceduralBackground::update(unsigned long currentTime, float windFactor) {
 
 float ProceduralBackground::getTimeOfDay() {
     if (!_context || !_context->gameStats) return 0.25f;
-    unsigned long totalRuntimeMs = _context->gameStats->getActiveRuntimeMs();
-    return (float)(totalRuntimeMs % GAME_DAY_DURATION_MS) / (float)GAME_DAY_DURATION_MS;
+    return _context->gameStats->getTimeOfDayFraction();
 }
 
 void ProceduralBackground::drawBackgroundLayers(Renderer& renderer) {
@@ -537,15 +568,16 @@ void ProceduralBackground::drawSkyAndCelestialBodies(Renderer& renderer) {
             for (size_t j = 0; j < numPoints; ++j) {
                 int px = pos.x + points[j].x;
                 int py = pos.y + points[j].y;
-                float nodePersistence = (float)((px * 37 + py * 17) % 100) / 100.0f;
+                // Validated 4.0x faster on ESP32 (BenchPage32): precomputed persistence
+                float nodePersistence = (j < MAX_CONSTELLATION_POINTS) ? _constellationNodePersistence[i][j] : computeStarPersistence(px, py);
                 
                 if (starVisibility > nodePersistence) {
                     FastDraw::drawPixel(renderer.getXOffset() + px, renderer.getYOffset() + py, DrawMode::Solid);
                 }
                 
                 if (j > 0 && starVisibility > 0.5f) {
-                    u8g2->drawLine(renderer.getXOffset() + pos.x + points[j-1].x, renderer.getYOffset() + pos.y + points[j-1].y,
-                                   renderer.getXOffset() + px,   renderer.getYOffset() + py);
+                    drawClippedLine(renderer, pos.x + points[j - 1].x, pos.y + points[j - 1].y,
+                                    px, py, groundBaseY);
                 }
             }
         }
@@ -582,7 +614,7 @@ void ProceduralBackground::drawSkyAndCelestialBodies(Renderer& renderer) {
             }
         }
 
-        if (_cachedIsSunny && _sunRaysCacheValid) {
+        if (_sunRaysCacheValid) {
             const int offX = renderer.getXOffset();
             const int offY = renderer.getYOffset();
             for (uint8_t i = 0; i < SUN_RAY_COUNT; ++i) {
@@ -590,17 +622,6 @@ void ProceduralBackground::drawSkyAndCelestialBodies(Renderer& renderer) {
                 if (seg.active) {
                     u8g2->drawLine(offX + seg.x1, offY + seg.y1, offX + seg.x2, offY + seg.y2);
                 }
-            }
-        } else {
-            static const float rayCos[8] = {1.0f, 0.7071f, 0.0f, -0.7071f, -1.0f, -0.7071f, 0.0f, 0.7071f};
-            static const float raySin[8] = {0.0f, 0.7071f, 1.0f, 0.7071f, 0.0f, -0.7071f, -1.0f, -0.7071f};
-
-            for(int i = 0; i < 8; ++i) {
-                int startX = sunX + static_cast<int>(rayCos[i] * 7);
-                int startY = sunY + static_cast<int>(raySin[i] * 7);
-                int endX = sunX + static_cast<int>(rayCos[i] * 10);
-                int endY = sunY + static_cast<int>(raySin[i] * 10);
-                drawClippedLine(renderer, startX, startY, endX, endY, groundBaseY);
             }
         }
     }

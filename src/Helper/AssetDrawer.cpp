@@ -24,7 +24,8 @@ void AssetDrawer::draw(Renderer& renderer, int x, int y, const GraphicAssetData&
     if (asset.bpp == TWO_BPP) {
         draw2bpp(renderer, x, y, asset.width, asset.height, std::span<const uint8_t>(bitmapPtr, asset.getBytesPerFrame()));
     } else if (asset.bpp == RLE_2BPP) {
-        size_t safeUpperBound = static_cast<size_t>(asset.width) * static_cast<size_t>(asset.height) * 2u; 
+        size_t frameCountSafe = (asset.frameCount > 1) ? static_cast<size_t>(asset.frameCount) : 1u;
+        size_t safeUpperBound = static_cast<size_t>(asset.width) * static_cast<size_t>(asset.height) * 2u * frameCountSafe;
         drawRle2bpp(renderer, x, y, asset.width, asset.height, std::span<const uint8_t>(bitmapPtr, safeUpperBound), asset.isSpritesheet() ? safeFrame : 0);
     } else if (asset.bpp == RLE_VCOL8) {
         size_t pages = static_cast<size_t>((asset.height + 7) >> 3);
@@ -199,7 +200,8 @@ void AssetDrawer::decodeRleFrame(const GraphicAssetData& asset, std::span<uint8_
         const size_t maxSafeBytes = static_cast<size_t>(w) * static_cast<size_t>(numPages) * 3u * frameCountSafe;
         size_t i = skipVCol8Frames(asset.bitmap, maxSafeBytes, w, h, frame);
 
-        const size_t totalPixels = std::min(static_cast<size_t>(w) * static_cast<size_t>(h), outBuffer.size());
+        const size_t totalPixels = static_cast<size_t>(w) * static_cast<size_t>(h);
+        if (outBuffer.size() < totalPixels) return;
         memset(outBuffer.data(), 0xFF, totalPixels);
 
         for (int pg = 0; pg < numPages; ++pg) {
@@ -220,10 +222,9 @@ void AssetDrawer::decodeRleFrame(const GraphicAssetData& asset, std::span<uint8_
                         const uint8_t bit = static_cast<uint8_t>(1u << (7 - k));
                         if (mask & bit) {
                             uint8_t val = (px & bit) ? 1u : 0u;
-                            size_t rowOff = static_cast<size_t>(y) * static_cast<size_t>(w);
+                            uint8_t* rowPtr = outBuffer.data() + static_cast<size_t>(y) * static_cast<size_t>(w);
                             for (int x = col; x < endCol; ++x) {
-                                size_t idx = rowOff + static_cast<size_t>(x);
-                                if (idx < outBuffer.size()) outBuffer[idx] = val;
+                                rowPtr[x] = val;
                             }
                         }
                     }
@@ -235,7 +236,8 @@ void AssetDrawer::decodeRleFrame(const GraphicAssetData& asset, std::span<uint8_
     }
 
     int targetPixels = asset.width * asset.height;
-    size_t maxSafeBytes = 8192u * 2u;
+    const size_t frameCountSafe = (asset.frameCount > 1) ? static_cast<size_t>(asset.frameCount) : 1u;
+    const size_t maxSafeBytes = static_cast<size_t>(asset.width) * static_cast<size_t>(asset.height) * 2u * frameCountSafe;
     size_t i = skipRlePixels(asset.bitmap, maxSafeBytes, frame * targetPixels);
 
     int drawnPixels = 0;
@@ -362,42 +364,35 @@ void AssetDrawer::drawRleVCol8(Renderer& renderer, int screenX, int screenY, int
                 if (xEnd > fbW) xEnd = fbW;
 
                 if (xStart < xEnd) {
+                    auto writeMaskedCol = [&](uint8_t* dst, uint8_t invMask, uint8_t val) {
+                        uint8_t* p = dst + (maxDrawX - xStart);
+                        for (int x = xStart; x < xEnd; ++x) {
+                            *p = static_cast<uint8_t>((*p & invMask) | val);
+                            --p;
+                        }
+                    };
+
                     if (rshift == 0) {
                         // Fast path: 8px-aligned on a single physical page
                         if (dst0) {
                             if (mask == 0xFFu) {
                                 memset(dst0 + (fbW - xEnd), px, static_cast<size_t>(xEnd - xStart));
                             } else {
-                                const uint8_t invMask = static_cast<uint8_t>(~mask);
-                                uint8_t* p = dst0 + (maxDrawX - xStart);
-                                for (int x = xStart; x < xEnd; ++x) {
-                                    *p = static_cast<uint8_t>((*p & invMask) | px);
-                                    --p;
-                                }
+                                writeMaskedCol(dst0, static_cast<uint8_t>(~mask), px);
                             }
                         }
                     } else {
                         // Shifted path: spans 2 adjacent physical pages safely
                         const uint8_t m0 = static_cast<uint8_t>(mask >> rshift);
                         const uint8_t v0 = static_cast<uint8_t>(px >> rshift);
-                        const uint8_t inv0 = static_cast<uint8_t>(~m0);
                         const uint8_t m1 = static_cast<uint8_t>(mask << (s + 1));
                         const uint8_t v1 = static_cast<uint8_t>(px << (s + 1));
-                        const uint8_t inv1 = static_cast<uint8_t>(~m1);
 
                         if (dst0 && m0 != 0) {
-                            uint8_t* p = dst0 + (maxDrawX - xStart);
-                            for (int x = xStart; x < xEnd; ++x) {
-                                *p = static_cast<uint8_t>((*p & inv0) | v0);
-                                --p;
-                            }
+                            writeMaskedCol(dst0, static_cast<uint8_t>(~m0), v0);
                         }
                         if (dst1 && m1 != 0) {
-                            uint8_t* p = dst1 + (maxDrawX - xStart);
-                            for (int x = xStart; x < xEnd; ++x) {
-                                *p = static_cast<uint8_t>((*p & inv1) | v1);
-                                --p;
-                            }
+                            writeMaskedCol(dst1, static_cast<uint8_t>(~m1), v1);
                         }
                     }
                 }

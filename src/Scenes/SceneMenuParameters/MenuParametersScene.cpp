@@ -8,12 +8,8 @@
 #include "GEMSelect.h"
 #include "../../DebugUtils.h"
 #include <WiFi.h>
-#include <Preferences.h>
 #include "WiFiManager.h"
 #include "GameStats.h"
-#include <freertos/FreeRTOS.h>
-#include <freertos/queue.h>
-#include <SerialForwarder.h>
 #include "Localization.h"
 #include "../../System/GameContext.h"
 #include "../../GlobalMappings.h"
@@ -72,7 +68,7 @@ void MenuParametersScene::onLanguageSelectSave()
     {
         debugPrint(DebugFeature::SCENES, "Error: GameStats (via context) unavailable in onLanguageSelectSave.");
     }
-    if (_activeGemScene && menu)
+    if (_activeGemScene == this && menu)
     {
         onMenuEnter();
     }
@@ -99,14 +95,17 @@ MenuParametersScene::MenuParametersScene()
       menuItemResetAll("", invokeMember<MenuParametersScene, &MenuParametersScene::onResetAllClick>),
       menuItemLanguageLink("", menuPageLanguage),
       languageSelect(languageOptionsCount, languageOptions, GEM_LOOP),
+      languageVariable(Language::ENGLISH),
       menuItemLanguageSelect("", reinterpret_cast<byte &>(languageVariable), languageSelect, invokeMember<MenuParametersScene, &MenuParametersScene::onLanguageSelectSave>)
 {
+    static_assert(sizeof(Language) == sizeof(byte), "Language underlying type must match GEM byte");
     strncpy(ssidBuffer, "N/A", sizeof(ssidBuffer) - 1);
     ssidBuffer[sizeof(ssidBuffer) - 1] = '\0';
     strncpy(passwordBuffer, "********", sizeof(passwordBuffer) - 1);
     passwordBuffer[sizeof(passwordBuffer) - 1] = '\0';
     strncpy(wifiStatusBuffer, "N/A", sizeof(wifiStatusBuffer) - 1);
     wifiStatusBuffer[sizeof(wifiStatusBuffer) - 1] = '\0';
+    wifiToggleBuffer[0] = '\0';
 }
 
 MenuParametersScene::~MenuParametersScene()
@@ -210,5 +209,6 @@ void MenuParametersScene::updateWiFiStatus()
         strncpy(wifiStatusBuffer, "Error", sizeof(wifiStatusBuffer) - 1);
         wifiStatusBuffer[sizeof(wifiStatusBuffer) - 1] = '\0';
         strncpy(wifiToggleBuffer, "WiFi N/A", sizeof(wifiToggleBuffer) - 1);
+        wifiToggleBuffer[sizeof(wifiToggleBuffer) - 1] = '\0';
     }
 }

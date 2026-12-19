@@ -17,6 +17,23 @@ public:
     static constexpr uint32_t HEAP_CRITICAL_THRESHOLD = 8000;
     static constexpr uint32_t HEAP_WARNING_THRESHOLD  = 15000;
 
+    enum class HeapStatus {
+        HEALTHY,      // >= 15KB free
+        WARNING,      // 8-15KB free
+        CRITICAL      // < 8KB free
+    };
+
+    [[nodiscard]] static constexpr HeapStatus classifyHeap(uint32_t freeHeap) {
+        if (freeHeap < HEAP_CRITICAL_THRESHOLD) return HeapStatus::CRITICAL;
+        if (freeHeap < HEAP_WARNING_THRESHOLD)  return HeapStatus::WARNING;
+        return HeapStatus::HEALTHY;
+    }
+
+    [[nodiscard]] static constexpr float computeFragmentation(uint32_t freeHeap, size_t largestBlock) {
+        if (freeHeap == 0) return 100.0f;
+        return (1.0f - (static_cast<float>(largestBlock) / static_cast<float>(freeHeap))) * 100.0f;
+    }
+
     // Throttled check interval - heap walks are expensive
     // Debug builds: 1s for responsive debugging
     // Release builds: 5s to reduce CPU overhead (~2-5% savings)
@@ -60,15 +77,17 @@ public:
     }
 
     static bool evaluateHeapStatus(uint32_t freeHeap) {
-        if (freeHeap < HEAP_CRITICAL_THRESHOLD) {
-            debugPrintf(DebugFeature::SYSTEM, "[Heap] CRITICAL: Only %u bytes free!\r\n", freeHeap);
-            return false;
+        switch (classifyHeap(freeHeap)) {
+            case HeapStatus::CRITICAL:
+                debugPrintf(DebugFeature::SYSTEM, "[Heap] CRITICAL: Only %u bytes free!\r\n", freeHeap);
+                return false;
+            case HeapStatus::WARNING:
+                debugPrintf(DebugFeature::SYSTEM, "[Heap] WARNING: Low heap - %u bytes free\r\n", freeHeap);
+                return false;
+            case HeapStatus::HEALTHY:
+            default:
+                return true;
         }
-        if (freeHeap < HEAP_WARNING_THRESHOLD) {
-            debugPrintf(DebugFeature::SYSTEM, "[Heap] WARNING: Low heap - %u bytes free\r\n", freeHeap);
-            return false;
-        }
-        return true;
     }
 
     /**
@@ -85,19 +104,14 @@ public:
      */
     static float getFragmentation() {
         size_t largestBlock = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-        uint32_t freeHeap = ESP.getFreeHeap();
-
-        if (freeHeap == 0) return 100.0f;
-
-        float fragmentation = 1.0f - ((float)largestBlock / (float)freeHeap);
-        return fragmentation * 100.0f;
+        return computeFragmentation(ESP.getFreeHeap(), largestBlock);
     }
 
     /**
      * Log fragmentation status using pre-sampled values (avoids extra heap walks).
      */
     static void logFragmentation(uint32_t freeHeap, size_t largestBlock) {
-        float fragmentation = (freeHeap == 0) ? 100.0f : (1.0f - (static_cast<float>(largestBlock) / static_cast<float>(freeHeap))) * 100.0f;
+        float fragmentation = computeFragmentation(freeHeap, largestBlock);
         debugPrintf(DebugFeature::SYSTEM, "[Heap] Fragmentation: %.1f%% (largest block: %u bytes)\r\n",
                    static_cast<double>(fragmentation), largestBlock);
     }

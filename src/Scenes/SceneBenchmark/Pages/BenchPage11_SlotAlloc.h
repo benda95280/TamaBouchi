@@ -4,7 +4,7 @@
 class BenchPage11_SlotAlloc : public IBenchmarkPage {
 public:
     const char* getTitle() const override { return "12/16: FREE-SLOT ALLOC"; }
-    const char* getConsoleHeader() const override { return "[12/16: FREE-SLOT ALLOCATION]"; }
+    const char* getConsoleHeader() const override { return "FREE-SLOT ALLOCATION"; }
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }
     size_t getResultCount() const override { return _results.size(); }

@@ -5,7 +5,7 @@
 #include "Renderer.h"
 #include "../../GameStats.h"
 #include "../../Localization.h"
-#include "../../character/CharacterManager.h"
+#include "../../Character/CharacterManager.h"
 #include "../../DebugUtils.h"
 #include "../../Helper/Geometry.h"
 #include "../../Helper/TrigUtils.h"
@@ -97,7 +97,7 @@ void StatsScene::onSceneExit() {
 void StatsScene::onSceneUpdate(unsigned long deltaTime) {
     // Continuously rotate the mechanical gear
     _gearRotationAngle += (deltaTime / 1000.0f) * 1.5f;
-    if (_gearRotationAngle > 2 * PI_F) _gearRotationAngle -= 2 * PI_F;
+    if (_gearRotationAngle > TWO_PI_F) _gearRotationAngle -= TWO_PI_F;
 
     // Animate page slide offset towards 0
     if (_transitionOffsetX != 0.0f) {

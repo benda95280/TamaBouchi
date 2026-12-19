@@ -6,7 +6,7 @@
 class BenchPage20_LoopsAndLookup : public IBenchmarkPage {
 public:
     const char* getTitle() const override { return "P21: LOOPS/LUT"; }
-    const char* getConsoleHeader() const override { return "=== PAGE 21: PARTICLE CTZ, DEBUG LUT & PIPE EARLY-X ==="; }
+    const char* getConsoleHeader() const override { return "PARTICLE CTZ, DEBUG LUT & PIPE EARLY-X"; }
 
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }

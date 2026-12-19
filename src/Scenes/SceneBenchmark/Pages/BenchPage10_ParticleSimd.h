@@ -4,7 +4,7 @@
 class BenchPage10_ParticleSimd : public IBenchmarkPage {
 public:
     const char* getTitle() const override { return "11/16: PARTICLE SIMD STEP"; }
-    const char* getConsoleHeader() const override { return "[11/16: PARTICLE SIMD MOTION STEP]"; }
+    const char* getConsoleHeader() const override { return "PARTICLE SIMD MOTION STEP"; }
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }
     size_t getResultCount() const override { return _results.size(); }

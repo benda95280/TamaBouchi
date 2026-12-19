@@ -105,6 +105,7 @@ private:
     static const unsigned long CLUSTER_STICK_TIME_MS = 1000;
     struct PotentialCluster { uint8_t q1_idx; uint8_t q2_idx; unsigned long overlapStartTime; };
     std::array<PotentialCluster, MAX_POTENTIAL_CLUSTERS> _potentialClusters{};
+    std::array<uint16_t, MAX_QUANTA> _overlapMask{}; // Bit j set in [i] (i < j) when pair (i,j) is tracked
     uint8_t _potentialClusterCount = 0;
 
     bool _isAttracting = false;
@@ -119,17 +120,18 @@ private:
     void onButton3Click();
 
     void spawnQuanta();
-    void updateQuanta(unsigned long currentTime);
+    void updateQuanta(unsigned long currentTime, float dtFactor);
     void updateClustering(unsigned long currentTime);
     void checkQuantaCollection();
     void completeStage();
     void applyPulseToBackground();
 
     void spawnBadQuanta();
-    void updateBadQuanta(unsigned long currentTime);
+    void updateBadQuanta(unsigned long currentTime, float dtFactor);
     void drawBadQuanta(Renderer& renderer);
     void triggerScreenShake();
     void triggerAbsorbEffect(float x, float y, int size);
+    int getCurrentSparkDisplaySize() const;
 };
 
 #endif // AWAKENING_SPARK_SCENE_H

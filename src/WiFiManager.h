@@ -8,7 +8,9 @@
 #include <U8g2lib.h> // For drawing OTA status
 #include <Preferences.h> // Include Preferences
 #include "DebugUtils.h"   // Using debug system instead of SerialForwarder
+#include "GlobalMappings.h"
 #include <WiFi.h>
+#include <atomic>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
@@ -42,10 +44,13 @@ public:
     [[nodiscard]] const char* getPassword() const { return _loaded_password; }
 
     void enableWiFi(bool enable);
-    [[nodiscard]] bool isWiFiEnabledByUser() const { return _wifiEnabledByUser; }
+    [[nodiscard]] bool isWiFiEnabledByUser() const { return _wifiEnabledByUser.load(std::memory_order_acquire); }
     void handleOTA();
 
     void setEmergencyMode(bool emergencyMode) { _emergencyMode = emergencyMode; }
+
+    [[nodiscard]] bool isOTAAuthorized(const AsyncWebServerRequest* request) const;
+    [[nodiscard]] bool ensureOTAAuthorized(AsyncWebServerRequest* request) const;
 
 
 private:
@@ -58,12 +63,12 @@ private:
     const char* _default_ssid = nullptr;
     const char* _default_password = nullptr;
     const char* _ota_password = nullptr;
-    bool _wifiEnabledByUser = true;
+    std::atomic<bool> _wifiEnabledByUser{true};
     bool _emergencyMode = false;
-    uint8_t _failedConnectionAttempts = 0;
+    std::atomic<uint8_t> _failedConnectionAttempts{0};
     static const uint8_t MAX_WIFI_ATTEMPTS = 5;
-    unsigned long _nextRetryMillis = 0;
-    static constexpr unsigned long WIFI_RETRY_BACKOFF_MS = 60000UL;
+    std::atomic<unsigned long> _nextRetryMillis{0};
+    static constexpr unsigned long WIFI_RETRY_BACKOFF_MS = ONE_MINUTE_MS;
 
     AsyncWebServer* _server = nullptr;
     U8G2* _u8g2 = nullptr;
@@ -96,8 +101,6 @@ private:
 
     static constexpr const char* OTA_AUTH_USERNAME = "admin";
     static constexpr const char* OTA_AUTH_REALM = "TamaBouchi OTA";
-    [[nodiscard]] bool isOTAAuthorized(const AsyncWebServerRequest* request) const;
-    [[nodiscard]] bool ensureOTAAuthorized(AsyncWebServerRequest* request) const;
 };
 
 #endif // WIFI_MANAGER_H

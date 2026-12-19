@@ -2,7 +2,6 @@
 #include "SceneManager.h"
 #include "Renderer.h"
 #include "GameStats.h" 
-#include "SerialForwarder.h"
 #include <GEM_u8g2.h>
 #include <GEMSelect.h>
 #include "../../DebugUtils.h"
@@ -17,9 +16,11 @@ const byte prequelLanguageOptionsCount = sizeof(prequelLanguageOptions) / sizeof
 _0LanguageSelectScene::_0LanguageSelectScene()
     : GEMSceneBase(), 
       languageSelect(prequelLanguageOptionsCount, prequelLanguageOptions, GEM_LOOP),
-      menuItemLanguageSelect("", reinterpret_cast<byte&>(languageVariable), languageSelect),
+      menuItemLanguageSelect("", reinterpret_cast<byte&>(languageVariable), languageSelect,
+                             invokeMember<_0LanguageSelectScene, &_0LanguageSelectScene::onLanguageSelectChange>),
       menuItemConfirm("", invokeMember<_0LanguageSelectScene, &_0LanguageSelectScene::onLanguageConfirm>) 
 {
+    static_assert(sizeof(Language) == sizeof(byte), "Language underlying type must match GEM byte");
     languageVariable = Language::ENGLISH; 
     debugPrint(DebugFeature::SCENES, "_0LanguageSelectScene constructor");
 }
@@ -33,16 +34,24 @@ void _0LanguageSelectScene::onMenuSetup() {
     _mainMenuPage.addMenuItem(menuItemConfirm);
 }
 
-void _0LanguageSelectScene::onMenuEnter() {
+void _0LanguageSelectScene::updateLocalizedTitles() {
     _mainMenuPage.setTitle(loc(StringKey::PREQUEL_LANG_SELECT_TITLE));
-    menuItemLanguageSelect.setTitle(loc(StringKey::PARAMS_LANG_SELECT)); 
-    menuItemConfirm.setTitle(loc(StringKey::YES)); 
+    menuItemLanguageSelect.setTitle(loc(StringKey::PARAMS_LANG_SELECT));
+    menuItemConfirm.setTitle(loc(StringKey::YES));
+}
 
+void _0LanguageSelectScene::onLanguageSelectChange() {
+    currentLanguage = languageVariable;
+    updateLocalizedTitles();
+}
+
+void _0LanguageSelectScene::onMenuEnter() {
     if (_gameContext && _gameContext->gameStats && _gameContext->gameStats->selectedLanguage != LANGUAGE_UNINITIALIZED) {
         languageVariable = _gameContext->gameStats->selectedLanguage;
     } else {
         languageVariable = Language::ENGLISH; 
     }
+    updateLocalizedTitles();
 }
 
 void _0LanguageSelectScene::onLanguageConfirm() {
@@ -55,7 +64,6 @@ void _0LanguageSelectScene::onLanguageConfirm() {
         debugPrint(DebugFeature::SCENES, "_0LanguageSelectScene: Language and prequel stage saved.");
     } else {
         debugPrint(DebugFeature::SCENES, "ERROR: GameStats (via context) is null in onLanguageConfirm!");
-        extern Language currentLanguage; 
         currentLanguage = languageVariable;
     }
 

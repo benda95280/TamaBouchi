@@ -6,7 +6,6 @@
 #include <algorithm>
 #include "System/GameContext.h"
 #include "DebugUtils.h"
-#include "SerialForwarder.h"
 #include "GameStats.h"
 #include "Helper/TrigUtils.h"
 #include "Helper/DrawColorGuard.h"
@@ -90,7 +89,7 @@ void RainbowWeatherEffect::drawBackground() {
     // Draw clouds using CloudRenderer
     if (_context.renderer && _context.gameStats) {
         // Calculate darkness based on time of day (synchronized with stars)
-        float timeOfDay = (float)(_context.gameStats->getActiveRuntimeMs() % GAME_DAY_DURATION_MS) / (float)GAME_DAY_DURATION_MS;
+        float timeOfDay = _context.gameStats->getTimeOfDayFraction();
         float darkness = GameMath::getNightDarknessFactor(timeOfDay);
 
         _cloudRenderer.draw(_clouds, MAX_CLOUDS_RAINBOW, _context.renderer->getYOffset(), _context.renderer->getHeight(), darkness);

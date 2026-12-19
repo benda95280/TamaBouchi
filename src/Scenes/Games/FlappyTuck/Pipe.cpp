@@ -1,4 +1,5 @@
 #include "Pipe.h"
+#include "../../../Helper/FastRNG.h"
 #include <U8g2lib.h>
 #include "Renderer.h"
 #include <cmath>
@@ -201,7 +202,7 @@ void Pipe::setMoving(bool moving, float speed, int minY, int maxY) {
     _verticalSpeed = speed; 
     _minY = minY;
     _maxY = maxY;
-    _verticalMoveDirection = (random(0,2) == 0) ? 1 : -1; 
+    _verticalMoveDirection = (FastRNG::fallback().next(2) == 0) ? 1 : -1; 
     _accumulatedVerticalMove = 0.0f;
 }
 

@@ -6,7 +6,7 @@
 class BenchPage24_GaugeAndSunLoops : public IBenchmarkPage {
 public:
     const char* getTitle() const override { return "P25: GAUGE/SUN"; }
-    const char* getConsoleHeader() const override { return "=== PAGE 25: GAUGE ARCS, SUN RAYS & MOON DITHER ==="; }
+    const char* getConsoleHeader() const override { return "GAUGE ARCS, SUN RAYS & MOON DITHER"; }
 
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }

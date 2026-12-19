@@ -47,8 +47,12 @@ constexpr float HALF_PI_F = 1.57079632f;
 constexpr float DEG_TO_RAD_F = PI_F / 180.0f;
 constexpr float PAGE_FLIP_PERSPECTIVE_Z = 140.0f;
 
-// System Timing Constants
-constexpr unsigned long AUTO_SAVE_INTERVAL_MS = 300000UL; // 5 minutes
+// System Timing & Shell Constants (SSOT)
+constexpr unsigned long ONE_SECOND_MS = 1000UL;
+constexpr unsigned long ONE_MINUTE_MS = 60UL * ONE_SECOND_MS;
+constexpr unsigned long ONE_HOUR_MS = 60UL * ONE_MINUTE_MS;
+constexpr unsigned long AUTO_SAVE_INTERVAL_MS = 5UL * ONE_MINUTE_MS; // 5 minutes
+constexpr const char TAMA_SHELL_PROMPT[] = "Tama> ";
 
 // Consolidated Fonts (using _tr variants to save flash)
 #define FONT_SMALL  u8g2_font_4x6_tr

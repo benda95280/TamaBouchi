@@ -4,7 +4,7 @@
 class BenchPage13_FastItoa : public IBenchmarkPage {
 public:
     const char* getTitle() const override { return "14/16: FAST ITOA JSON"; }
-    const char* getConsoleHeader() const override { return "[14/16: INTEGER TO STRING (JSON)]"; }
+    const char* getConsoleHeader() const override { return "INTEGER TO STRING (JSON)"; }
     void run(const BenchmarkTestData& data) override;
     const BenchResult* getResults() const override { return _results.data(); }
     size_t getResultCount() const override { return _results.size(); }
