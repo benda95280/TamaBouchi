@@ -1,125 +1,83 @@
 # TamaBouchi Debug System
 
-This document describes the debug system implemented in the TamaBouchi project.
+This document describes the bitmask-based debug logging system implemented in `src/DebugUtils.h` / `src/DebugUtils.cpp`.
 
 ## Overview
 
-The debug system allows enabling or disabling debug messages for specific features of the application. This helps in troubleshooting issues and understanding the behavior of the application without cluttering the serial output with unnecessary information.
+Debug output is controlled at runtime by a `uint32_t debugFlags` bitmask keyed on the `DebugFeature` enum. This lets you enable or disable logs per subsystem over UART, WebSerial, or the TCP shell without recompiling.
 
-## Debug Flags
+## Build Flag
 
-The following debug flags are available:
+Debug output macros/paths are controlled via `platformio.ini`:
 
-| Flag | Description |
-|------|-------------|
-| `DEBUG_MASTER_ENABLE` | Master switch to enable/disable all debug output |
-| `DEBUG_ANIMATOR` | Animation debugging |
-| `DEBUG_GAME_STATS` | Game statistics debugging |
-| `DEBUG_DIALOG_BOX` | Dialog box debugging |
-| `DEBUG_PATH_GENERATOR` | Path generation debugging |
-| `DEBUG_CHARACTER_MANAGER` | Character management debugging |
-| `DEBUG_SCENES` | Scene-specific debugging |
-| `DEBUG_WIFI_MANAGER` | WiFi manager debugging |
-| `DEBUG_BLUETOOTH` | Bluetooth debugging |
-| `DEBUG_SLEEP_CONTROLLER` | Deep sleep controller debugging |
-| `DEBUG_HARDWARE_INPUT` | Hardware input controller debugging |
-| `DEBUG_SYSTEM` | System-level debugging |
-| `DEBUG_EFFECTS_MANAGER` | Effects manager debugging |
-| `DEBUG_WEATHER` | Weather manager debugging |
-| `DEBUG_PARTICLE_SYSTEM` | Particle system debugging |
+```ini
+build_flags =
+    -DDEBUG_ENABLED=1
+    -D CORE_DEBUG_LEVEL=1
+```
 
-## Debug Functions
+## Debug Features (`enum class DebugFeature`)
 
-The following functions are available for debugging:
+| Feature | Description |
+| --- | --- |
+| `MASTER` | Master switch to enable/disable all feature debug output |
+| `ANIMATOR` | Animation debugging |
+| `GAME_STATS` | Game statistics & persistence debugging |
+| `DIALOG_BOX` | Dialog box debugging |
+| `PATH_GENERATOR` | Path generation debugging |
+| `CHARACTER_MANAGER` | Character management debugging |
+| `SCENES` | Scene lifecycle & transitions |
+| `WIFI_MANAGER` | Wi-Fi connection, backoff & OTA |
+| `SLEEP_CONTROLLER` | Inactivity & sleep controller |
+| `HARDWARE_INPUT` | Hardware button polling |
+| `SYSTEM` | System-level diagnostics & benchmarks |
+| `EFFECTS_MANAGER` | Visual screen effects |
+| `WEATHER` | Weather manager & effects |
+| `PARTICLE_SYSTEM` | Particle system |
+| `TASK` | Background task diagnostics |
+| `DEEP_SLEEP` | Deep sleep entry & wake handling |
+| `U8G2_WEBSTREAM` | Live WebSocket OLED streaming |
+| `EDGE` | EDGE game engine logs |
 
-### `bool isDebugEnabled(const char* feature)`
+`CRITICAL_DEBUG_FLAGS` groups `MASTER`, `SYSTEM`, and `WIFI_MANAGER`.
 
-Checks if debugging is enabled for a specific feature.
+## Debug API (`src/DebugUtils.h`)
 
-Example:
+- `bool isDebugEnabled(DebugFeature feature)` — inline bitmask check (requires `MASTER` bit set).
+- `void debugPrint(DebugFeature feature, std::string_view message)` *(plus null-safe `const char*` overload)*
+- `void debugPrintf(DebugFeature feature, const char* format, ...)`
+- `void debugPrint_P(DebugFeature feature, const char* pgmMessage)`
+- `void debugPrintf_P(DebugFeature feature, const char* pgmFormat, ...)`
+- `bool setDebugFlag(std::string_view feature, bool value)` *(plus null-safe `const char*` overload)*
+- `void printDebugConfig(Print& p)` — prints current flag configuration to any `Print` output.
+- `void logSystemError(const char* severity, DebugFeature feature, const char* message, const char* file, int line)` — unconditional error logging to WebSerial and hardware serial.
+
+### Example
+
 ```cpp
-if (isDebugEnabled("ANIMATOR")) {
-    // Debug code here
+if (isDebugEnabled(DebugFeature::ANIMATOR)) {
+    // Perform debug-only work
 }
+
+debugPrint_P(DebugFeature::SYSTEM, PSTR("Initializing WiFiManager..."));
+debugPrintf(DebugFeature::SCENES, "Scene change requested: %s\r\n", sceneName);
 ```
 
-### `void debugPrint(const char* feature, const char* message)`
+## Console Commands
 
-Prints a debug message if debugging is enabled for the specified feature.
-
-Example:
-```cpp
-debugPrint("SYSTEM", "Initializing WiFiManager...");
-```
-
-### `void debugPrintf(const char* feature, const char* format, ...)`
-
-Prints a formatted debug message if debugging is enabled for the specified feature.
-
-Example:
-```cpp
-debugPrintf("SCENES", "Scene change requested. NextSceneID: %d", nextSceneId);
-```
-
-### `bool setDebugFlag(const char* feature, bool value)`
-
-Sets the debug flag for a specific feature.
-
-Example:
-```cpp
-setDebugFlag("ANIMATOR", true); // Enable animator debugging
-```
-
-### `String getDebugConfig()`
-
-Returns a string with the current debug configuration.
-
-Example:
-```cpp
-String config = getDebugConfig();
-Serial.println(config);
-```
-
-## Serial Commands
-
-The following serial commands are available to control the debug system:
+Available over UART (`460800` baud), WebSerial, and the TCP shell (port `23`):
 
 | Command | Description |
-|---------|-------------|
-| `debug_status` | Shows current debug configuration |
-| `debug_enable <feature>` | Enables debugging for a specific feature |
-| `debug_disable <feature>` | Disables debugging for a specific feature |
-| `debug_enable_all` | Enables all debugging features |
-| `debug_disable_all` | Disables all debugging features (master switch off) |
+| --- | --- |
+| `debug_status` | Show current debug flag configuration |
+| `debug_enable <feature>` | Enable logging for a specific `DebugFeature` |
+| `debug_disable <feature>` | Disable logging for a specific `DebugFeature` |
+| `debug_enable_all` | Enable all debug features |
+| `debug_disable_all` | Disable all debug features (turns `MASTER` off) |
 
-## Implementation Details
+## Implementation Files
 
-The debug system is implemented in the following files:
-
-- `DebugUtils.h`: Header file with function declarations
-- `DebugUtils.cpp`: Implementation of debug functions
-- `Main.ino`: Definition of debug flags
-
-## Usage Guidelines
-
-1. Always use the debug functions instead of directly using `forwardedSerial_ptr` for debug messages.
-2. Use the appropriate feature tag for each debug message.
-3. Format debug messages consistently with a clear prefix indicating the component and action.
-4. Keep debug messages concise and informative.
-5. Consider the performance impact of complex debug messages in time-critical code.
-
-## Example
-
-```cpp
-// Check if debugging is enabled for a specific feature
-if (isDebugEnabled("ANIMATOR")) {
-    // Perform debug-only operations
-}
-
-// Print a debug message
-debugPrint("SYSTEM", "Initializing WiFiManager...");
-
-// Print a formatted debug message
-debugPrintf("SCENES", "Scene change requested. NextSceneID: %d, Replace: %s",
-            nextSceneId, replace ? "true" : "false");
-```
+- `src/DebugUtils.h` — `DebugFeature` enum, `CRITICAL_DEBUG_FLAGS`, inline check, API declarations
+- `src/DebugUtils.cpp` — formatting, routing, and flag management
+- `src/Main.cpp` — runtime initialization
+- `src/SerialCommandHandler.cpp` — console command handlers (`debug_*`)
